@@ -27,6 +27,8 @@ namespace BaseFps {
 
     internal sealed class Installation {
         internal const string Previous="250115A9C78EDD4E524152DDDE6B3710A5F52B0F127DFD8E7EF6E18A7BB5C1EE";
+        internal const string InlineBuild="C419C957BCCEBDFED9570F7E55D7E35C7AEE9AF2DECC214185612DA1D8C15F5A";
+        internal const string MarkerBuild="EEE0E27A07119AE431952F0D00EE1E8953303CF8F6BFFB4D7D1B79C672584E89";
         internal readonly string Root,Profile,Plugin,Prefs,Defaults,Executable;
         internal readonly byte[] Payload;
         internal readonly Mode Selected;
@@ -144,7 +146,8 @@ namespace BaseFps {
             foreach(string path in new[]{Root,Path.Combine(Root,"Plugins"),Path.GetDirectoryName(Plugin),
                     Path.GetDirectoryName(Profile),backups}.Concat(paths)) RejectLink(path);
             var before=paths.Select(p=>File.Exists(p)?File.ReadAllBytes(p):null).ToArray();
-            if(before[0]!=null && !before[0].SequenceEqual(Payload) && Digest(before[0])!=Previous)
+            if(before[0]!=null && !before[0].SequenceEqual(Payload) &&
+                !new[]{Previous,InlineBuild,MarkerBuild}.Contains(Digest(before[0])))
                 throw new InvalidOperationException("An unrecognized BaseFPS.dll already exists. Back it up and move it out of the plugin folder first.");
             if(before[1]!=null && !Encoding.UTF8.GetString(before[1]).StartsWith("; BaseFPS display settings"))
                 throw new InvalidOperationException("An unrelated BaseFPS.cfg exists. Setup left it untouched.");

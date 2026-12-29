@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include "FrameMarkers.h"
 
 namespace {
 using Memory = RTSS_SHARED_MEMORY;
@@ -156,6 +157,7 @@ struct Guard {
 SRWLOCK lifecycle = SRWLOCK_INIT, samples = SRWLOCK_INIT;
 HANDLE stopEvent = nullptr, worker = nullptr;
 Detector detector;
+markers::Session frames;
 DWORD lastStamp = 0;
 FLOAT cached = FLT_MAX;
 
@@ -163,11 +165,16 @@ FLOAT cached = FLT_MAX;
 unsigned __stdcall monitor(void*) {
     DWORD delay = 0;
     while (WaitForSingleObject(stopEvent, delay) == WAIT_TIMEOUT) {
-        Guard guard(samples);
-        const Reading r = readRTSS();
-        detector.sample(GetTickCount64(), r);
+        Reading r;
+        {
+            Guard guard(samples);
+            r = readRTSS();
+            detector.sample(GetTickCount64(), r);
+        }
+        frames.update(r.pid);
         delay = r.pid ? 32 : 500;
     }
+    frames.stop();
     return 0;
 }
 } // namespace
@@ -208,7 +215,7 @@ API FLOAT GetSourceData(DWORD index) {
     if (stamp && stamp == lastStamp) return cached;
     Guard data(samples);
     const Reading r = readRTSS();
-    cached = detector.poll(GetTickCount64(), r);
+    cached = frames.select(r.pid,detector.poll(GetTickCount64(), r),r.total);
     lastStamp = stamp;
     return cached;
 }

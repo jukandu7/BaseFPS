@@ -52,6 +52,17 @@ int main(){
     entry.dwStatFrameTimeBufFramerate=1957;
     entry.qwGpuRenderEndTime=1000000;entry.dwGpuFrameTime=15358;
     assert(snapshot(&mem,sizeof mem,1100).total==195.7);
+    entry.qwGpuRenderEndTime=0;entry.dwGpuFrameTime=0;
+    entry.dwStatFrameTimeBufFramerate=0;
+    const auto noReflex=snapshot(&mem,sizeof mem,1100);
+    assert(noReflex.pid==9 && !noReflex.frameUs && !noReflex.renderEnd);
+    markers::Window markersOnly;
+    for(Tick t=1000000;t<=2000000;t+=20000) {
+        markersOnly.add(t-10000,markers::Kind::fsr);
+        markersOnly.add(t,markers::Kind::original);
+    }
+    assert(markersOnly.select(2000000,d.poll(9100,noReflex))==50);
+    puts("RTSS foreground with no Reflex timestamps or FPS estimate passed");
     assert(!snapshot(&mem,sizeof mem,3000).pid);
     assert(!snapshot(&mem,100,1100).pid);
     mem.dwLastForegroundAppProcessID=10;

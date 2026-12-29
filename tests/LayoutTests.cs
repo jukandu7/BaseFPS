@@ -75,8 +75,22 @@ namespace BaseFps {
             Check(new Installation(root).Selected==Mode.Standalone,"standalone remembered");
             setup.Commit(Mode.Custom,"Games",true,null);
             Check(new Installation(root).CurrentGroup=="Games","custom remembered");
+            byte[] originalPlugin=File.ReadAllBytes(setup.Plugin);
+            File.WriteAllText(setup.Plugin,"unrelated plugin");
+            bool rejected=false;
+            try{setup.Commit(Mode.Automatic,"",false,null);}
+            catch(InvalidOperationException){rejected=true;}
+            Check(rejected && File.ReadAllText(setup.Plugin)=="unrelated plugin","unrecognized DLL protected");
+            File.WriteAllBytes(setup.Plugin,originalPlugin);
             if(args.Contains("--local")){
                 var installed=new Installation(Installation.FindRoot());
+                // Exercise upgrading a disposable copy, never the real installation.
+                var testInstall=new Installation(root);
+                File.Copy(installed.Plugin,testInstall.Plugin,true);
+                var oldDll=File.ReadAllBytes(testInstall.Plugin);
+                testInstall.Commit(Mode.Automatic,"Base",false,null);
+                Check(File.ReadAllBytes(testInstall.Plugin).SequenceEqual(originalPlugin),"local upgrade");
+                Check(oldDll.SequenceEqual(File.ReadAllBytes(Path.Combine(testInstall.Backup,"BaseFPS.dll"))),"upgrade backup");
                 var result=installed.Preview(Mode.Automatic,"Base",false);
                 var doc=new Document(File.ReadAllBytes(installed.Profile));
                 Check(!result.Fallback,"existing inline profile");

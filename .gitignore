@@ -1,0 +1,15 @@
+/work/
+/out/
+/outputs/
+.vs/
+*.cfg
+*.log
+*.user
+*.obj
+*.lib
+*.exp
+*.pdb
+*.dll
+*.exe
+*.zip
+!/downloads/BaseFPS-Windows.zip

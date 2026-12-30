@@ -3,6 +3,46 @@
 #include <cstdio>
 DWORD stamp = 100;
 API DWORD GetTimestamp(){ return stamp; }
+
+// Vary the RTSS entry identity independently of the timing data. These are
+// synthetic records, not a claim about the capabilities of any graphics API.
+static void testApplicationIndependence(Memory& mem) {
+    mem.dwAppArrSize=2;
+    auto* entries=reinterpret_cast<Entry*>(reinterpret_cast<BYTE*>(&mem)+mem.dwAppArrOffset);
+    Detector d;
+    DWORD tick=10000;
+    unsigned cases=0;
+    for(DWORD api : {APPFLAG_OGL,APPFLAG_D3D11,APPFLAG_D3D12,APPFLAG_VULKAN}) {
+        for(const char* name : {"","sample.exe","C:\\Folder With Spaces\\renamed.exe"}) {
+            for(unsigned multiplier=1; multiplier<=6; ++multiplier) {
+                const DWORD index=cases%2;
+                auto& app=entries[index];
+                app.dwProcessID=1000+cases++;
+                app.dwFlags=api;
+                strcpy_s(app.szName,name);
+                app.dwStatFrameTimeBufFramerate=500*multiplier;
+                app.dwGpuFrameTime=20000;
+                mem.dwLastForegroundApp=index;
+                mem.dwLastForegroundAppProcessID=app.dwProcessID;
+                FLOAT value=FLT_MAX;
+                for(unsigned frame=0; frame<100; ++frame,tick+=20) {
+                    app.dwTime1=tick;
+                    app.qwGpuRenderEndTime=Tick(tick)*1000;
+                    const auto reading=snapshot(&mem,sizeof mem,tick);
+                    assert(reading.pid==app.dwProcessID && reading.total==50.0*multiplier);
+                    value=d.poll(tick,reading);
+                    if(frame==0) assert(value==FLT_MAX && d.count==1);
+                }
+                assert(value==(multiplier==1 ? FLT_MAX : 50));
+                // During a foreground handoff RTSS may briefly reference
+                // the previous slot. Do not attribute its FPS to this process.
+                mem.dwLastForegroundApp=1-index;
+                assert(!snapshot(&mem,sizeof mem,tick).pid);
+            }
+        }
+    }
+    printf("%u synthetic RTSS cases passed across names, API flags, PIDs and 1-6x\n",cases);
+}
 int main(){
     static_assert(sizeof(Entry)==12416);
     static_assert(offsetof(Entry,dwGpuFrameTime)==9340);
@@ -68,4 +108,5 @@ int main(){
     mem.dwLastForegroundAppProcessID=10;
     assert(!snapshot(&mem,sizeof mem,1100).pid);
     puts("RTSS entry checks passed");
+    testApplicationIndependence(mem);
 }

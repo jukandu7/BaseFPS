@@ -2,7 +2,7 @@
 
 See the estimated rate of frames rendered by the game alongside the total frame rate reported by RTSS. For example, **FPS 120 FPS 40 BASE** means 120 displayed frames per second and about 40 rendered by the game.
 
-BaseFPS automatically checks for AMD FSR and Intel XeSS frame markers, NVIDIA frame IDs and RTSS Reflex timings. It uses the same Afterburner polling interval and display modes for every source.
+BaseFPS uses the same detection rules for every game. It checks for AMD FSR and Intel XeSS frame markers, NVIDIA frame IDs and RTSS Reflex timings. You do not need to add a game profile or choose a multiplier.
 
 [**Download BaseFPS for Windows**](https://github.com/jukandu7/BaseFPS/raw/refs/heads/main/downloads/BaseFPS-Windows.zip)
 
@@ -41,7 +41,7 @@ BaseFPS uses the foreground process reported by RTSS. It subscribes to Intel-Pre
 
 **Permissions.** Afterburner needs permission to start a [real-time ETW session](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew). An elevated Afterburner process normally has this permission. Without access, BaseFPS continues with the Reflex estimate. Setup does not change account permissions.
 
-Allow a few seconds of steady gameplay. Without usable data, the sensor stays blank. Timing estimates can miss frame generation or misidentify a timing gap. The NVIDIA frame ID reader produced 60 base FPS at 120 total FPS in a live Vulkan session with 2x generation. The FSR and XeFG frame-type readers have been tested with simulated streams through Windows event delivery. Validation of those two event types in actual games is pending.
+Allow a few seconds of steady gameplay. Compatibility depends on which frame data the game, graphics driver and RTSS provide. A working total FPS counter alone cannot identify the original frames. BaseFPS stays blank if it cannot distinguish them. Timing estimates can miss frame generation or misidentify a timing gap.
 
 If the value stays blank, check that RTSS is running, that the game supplies compatible timing data and that **Base FPS** is enabled in Monitoring. If a custom layout already draws this value, use Custom with **Show in Afterburner OSD** unchecked to avoid duplicates.
 
@@ -59,5 +59,7 @@ All paths below are relative to the MSI Afterburner installation folder.
 Use an x86 Visual Studio Developer Command Prompt with MSVC C++17, the Windows SDK and the .NET Framework C# compiler installed. The build reads headers from the Afterburner and RTSS `SDK\Include` folders under Program Files (x86). For other locations set `AB_SDK` and `RTSS_SDK` to the corresponding include directories. Third-party SDK headers are not bundled.
 
 Run `build.cmd` to compile the 32-bit plugin and setup tool and run the synthetic timing, loading, layout and installation tests. Outputs go to `out`. Building does not install the plugin.
+
+The tests replay identical timing data under different application names, foreground processes and RTSS graphics API flags. They check that the same input gives the same result and that switching processes clears old samples. These are simulated inputs. Actual games can expose different data, and native FSR and XeFG marker support still needs in-game validation.
 
 For an optional Windows tracing test, run `out\MarkerTests.exe --live` in an elevated prompt. It sends synthetic XeFG and FSR frames with a separate test provider, compares the measured FPS against the emission rate, and checks that the value clears when generation stops. This test does not require a game.

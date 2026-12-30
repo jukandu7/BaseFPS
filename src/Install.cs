@@ -29,11 +29,14 @@ namespace BaseFps {
         internal const string Previous="250115A9C78EDD4E524152DDDE6B3710A5F52B0F127DFD8E7EF6E18A7BB5C1EE";
         internal const string InlineBuild="C419C957BCCEBDFED9570F7E55D7E35C7AEE9AF2DECC214185612DA1D8C15F5A";
         internal const string MarkerBuild="EEE0E27A07119AE431952F0D00EE1E8953303CF8F6BFFB4D7D1B79C672584E89";
+        internal const string Release100="C8457F7B461D6B8B7C63AEAFDFB54A4CE88F8D8F758B8126250B829C908617B5";
         internal readonly string Root,Profile,Plugin,Prefs,Defaults,Executable;
         internal readonly byte[] Payload;
         internal readonly Mode Selected;
         internal readonly string CurrentGroup;
         internal readonly bool CurrentOSD;
+        internal readonly bool StartsWithWindows;
+        internal bool Confirmed;
         internal string Backup="";
         internal bool NeedsRestart {get {return Process.GetProcessesByName("MSIAfterburner").Length>0;}}
         internal bool Installed {get {return File.Exists(Plugin);}}
@@ -57,10 +60,11 @@ namespace BaseFps {
             Defaults=Path.Combine(Root,"MSIAfterburner.cfg");
             Plugin=Path.Combine(Root,"Plugins","Monitoring","BaseFPS.dll");
             Prefs=Path.ChangeExtension(Plugin,"cfg");
-            if(!File.Exists(Profile)||!File.Exists(Defaults)||!Directory.Exists(Path.GetDirectoryName(Plugin)))
-                throw new InvalidOperationException("Install MSI Afterburner and start it once to create your monitoring profile.");
+            if(!File.Exists(Defaults)||!Directory.Exists(Path.GetDirectoryName(Plugin)))
+                throw new InvalidOperationException("Install MSI Afterburner with RTSS and run setup again.");
             Payload=Embedded();
-            var cfg=new Ini(new Document(File.ReadAllBytes(Profile)).Text);
+            var cfg=new Ini(ProfileText());
+            StartsWithWindows=cfg.Get("Settings","StartWithWindows","0")=="1";
             var options=new Ini(File.Exists(Prefs)? File.ReadAllText(Prefs,Encoding.UTF8):"");
             Mode chosen;
             if(!Enum.TryParse(options.Get("Display","Mode"),out chosen) || !Enum.IsDefined(typeof(Mode),chosen))
@@ -73,8 +77,11 @@ namespace BaseFps {
                 CurrentOSD=cfg.Get("Source Base FPS","ShowInOSD","0")=="1";
             }
         }
+        string ProfileText() {
+            return File.Exists(Profile) ? new Document(File.ReadAllBytes(Profile)).Text : "";
+        }
         internal Plan Preview(Mode mode,string group,bool show) {
-            return Layout.Make(new Document(File.ReadAllBytes(Profile)).Text,
+            return Layout.Make(ProfileText(),
                 new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show);
         }
         [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -109,7 +116,7 @@ namespace BaseFps {
             using(var sha=System.Security.Cryptography.SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(data)).Replace("-","");
         }
-        static void RejectLink(string path) {
+        internal static void RejectLink(string path) {
             if((File.Exists(path)||Directory.Exists(path)) &&
                 (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
                 throw new InvalidOperationException("Setup cannot update a linked path. "+path);
@@ -126,35 +133,52 @@ namespace BaseFps {
                 if(!File.ReadAllBytes(path).SequenceEqual(bytes)) throw new IOException("Could not verify "+path);
             } finally {if(File.Exists(tmp)) File.Delete(tmp);}
         }
-        internal Plan Apply(Mode mode,string group,bool show) {
-            if(!Ini.Eq(Root,FindRoot()) || !File.Exists(Executable) ||
-               !Ini.Eq(FileVersionInfo.GetVersionInfo(Executable).ProductName,"MSIAfterburner"))
+        internal Plan Apply(Mode mode,string group,bool show,bool startAtLogin=false) {
+            if(!Ini.Eq(Root,FindRoot()))
                 throw new InvalidOperationException("Could not verify the registered MSI Afterburner installation.");
+            var requirements=new Requirements(Root,Requirements.ServerRoot());
+            requirements.Check();
+            RejectLink(Path.GetDirectoryName(Profile));
+            RejectLink(Profile);
+            var defaults=new Ini(new Document(File.ReadAllBytes(Defaults)).Text);
+            var current=new Ini(ProfileText());
+            if(current.Get("Monitoring","EnablePlugins",defaults.Get("Monitoring","EnablePlugins","1"))=="0" ||
+               current.Get("Settings","EnableServer",defaults.Get("Settings","EnableServer","1"))=="0")
+                throw new InvalidOperationException("Enable monitoring plugins and RTSS support in Afterburner before installing BaseFPS.");
+            Confirmed=false;
+            // Let Afterburner create its hardware-specific source list first.
+            if(!NeedsRestart && current.Get("Settings","Sources").Length==0) StartHost();
             bool closed=false;
             try {
                 closed=CloseHost();
-                Plan result=Commit(mode,group,show,closed?(Action)StartHost:null);
+                if(!Directory.Exists(Path.GetDirectoryName(Profile)))
+                    Directory.CreateDirectory(Path.GetDirectoryName(Profile));
+                Plan result=Commit(mode,group,show,delegate {
+                    requirements.EnsureServer();
+                    StartHost();
+                },startAtLogin);
                 closed=false;
+                Confirmed=Requirements.WaitForOverlay(result);
                 return result;
             } finally {
                 if(closed && !NeedsRestart) StartHost();
             }
         }
-        internal Plan Commit(Mode mode,string group,bool show,Action afterWrite) {
+        internal Plan Commit(Mode mode,string group,bool show,Action afterWrite,bool startAtLogin=false) {
             string backups=Path.Combine(Root,"Profiles","BaseFPS Backups");
             var paths=new[]{Plugin,Prefs,Profile};
             foreach(string path in new[]{Root,Path.Combine(Root,"Plugins"),Path.GetDirectoryName(Plugin),
                     Path.GetDirectoryName(Profile),backups}.Concat(paths)) RejectLink(path);
             var before=paths.Select(p=>File.Exists(p)?File.ReadAllBytes(p):null).ToArray();
             if(before[0]!=null && !before[0].SequenceEqual(Payload) &&
-                !new[]{Previous,InlineBuild,MarkerBuild}.Contains(Digest(before[0])))
+                !new[]{Previous,InlineBuild,MarkerBuild,Release100}.Contains(Digest(before[0])))
                 throw new InvalidOperationException("An unrecognized BaseFPS.dll already exists. Back it up and move it out of the plugin folder first.");
             if(before[1]!=null && !Encoding.UTF8.GetString(before[1]).StartsWith("; BaseFPS display settings"))
                 throw new InvalidOperationException("An unrelated BaseFPS.cfg exists. Setup left it untouched.");
             if(group.IndexOfAny(new[]{'\n','\r','\0'})>=0 || group.Length>255)
                 throw new ArgumentException("Invalid custom group.");
-            var doc=new Document(before[2]);
-            var plan=Layout.Make(doc.Text,new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show);
+            var doc=new Document(before[2] ?? new byte[0]);
+            var plan=Layout.Make(doc.Text,new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show,startAtLogin);
             string prefs="; BaseFPS display settings\r\n[Display]\r\nMode="+mode+
                 "\r\nEffective="+plan.Effective+"\r\nCustomGroup="+group.Trim()+"\r\nCustomOSD="+(show?"1":"0")+"\r\n";
             var next=new[]{Payload,Encoding.UTF8.GetBytes(prefs),doc.Encode(plan.Profile)};

@@ -4,23 +4,27 @@ See the estimated rate of frames rendered by the game alongside the total frame 
 
 BaseFPS uses the same detection rules for every game. It checks for AMD FSR and Intel XeSS frame markers, NVIDIA frame IDs and RTSS Reflex timings. You do not need to add a game profile or choose a multiplier.
 
-[**Download BaseFPS for Windows**](https://github.com/jukandu7/BaseFPS/raw/refs/heads/main/downloads/BaseFPS-Windows.zip)
+[**Download BaseFPS Setup for Windows**](https://github.com/jukandu7/BaseFPS/raw/refs/heads/main/downloads/BaseFPS-Setup.exe) · [ZIP with guide](https://github.com/jukandu7/BaseFPS/raw/refs/heads/main/downloads/BaseFPS-Windows.zip)
 
-The ZIP includes the setup tool and a guide. Download the source code separately using **Code > Download ZIP**.
+## Install
 
-## Install or change the display
+**Already have MSI Afterburner and RivaTuner Statistics Server (RTSS)?** Run **BaseFPS-Setup.exe**, approve the Windows administrator prompt and click **Install BaseFPS**. Both programs can be closed. If you chose the ZIP, extract it first.
 
-Tested with MSI Afterburner 4.6.6 and RivaTuner Statistics Server (RTSS) 7.3.7 on Windows. Setup uses .NET Framework 4.x. This build is unsigned.
+**Missing either program?** Install [MSI Afterburner from MSI](https://www.msi.com/Landing/afterburner/graphics-cards) and include RTSS, then run BaseFPS setup. Setup checks for both programs and offers to open the official download page. It does not install third-party software automatically.
 
-1. Start Afterburner and RTSS. In Afterburner's Monitoring settings, enable **Framerate** and show it as text in the on-screen display for inline placement. Save and close Settings.
-2. Extract the Windows ZIP and run **BaseFPS-Setup.exe**. Windows will request administrator access to write to the Afterburner installation folder.
-3. Pick a mode, review the placement example and select **Install plugin** or **Apply settings**. Setup restarts Afterburner if it was running. Otherwise, start Afterburner yourself.
+Setup initializes the monitoring profile if needed, backs up existing settings and enables the FPS text for automatic inline placement. It starts RTSS if needed, opens or restarts Afterburner and checks that the sensor is registered. You can close setup after installation. The plugin runs inside Afterburner, with no separate BaseFPS app running in the background.
 
-Setup contains the DLL. Once setup exits, only the monitoring plugin runs inside Afterburner. Keep the setup file to change modes later.
+**After restarting Windows** both Afterburner and RTSS need to be running for the overlay. Select **Start Afterburner minimized when I sign in** during setup to opt into Afterburner's own Windows startup setting. Afterburner normally launches RTSS when the overlay is active. You can change this later under Afterburner’s **Settings > General**. Existing startup preferences are preserved unless you opt in.
+
+The monitoring plugin was tested on Windows with MSI Afterburner 4.6.6 and RTSS 7.3.7. Setup uses .NET Framework 4.5 or newer and is unsigned.
+
+## Change the display
+
+Run setup again, choose **Placement** and click **Apply settings**.
 
 | Mode | What appears |
 | --- | --- |
-| Automatic inline (default) | Base FPS follows the total on the same row. Setup uses the current Framerate group and matches supported size and color rules. If it cannot identify a compatible text row, it explains why and uses Standalone. |
+| Automatic inline (default) | Base FPS follows the total on the same row. Setup enables Framerate if hidden, uses the current group and matches supported size and color rules. If a graph or custom format prevents inline placement, it explains why and uses Standalone. |
 | Standalone | A separate row such as **Base 40 FPS**. The total stays in place. |
 | Custom | Choose a group and check **Show in Afterburner OSD**, or leave it unchecked to use the sensor in your own overlay. In RTSS OverlayEditor, add **Base FPS** from MSI Afterburner as a data source and place it in your layout. |
 

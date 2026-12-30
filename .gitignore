@@ -13,3 +13,4 @@
 *.exe
 *.zip
 !/downloads/BaseFPS-Windows.zip
+!/downloads/BaseFPS-Setup.exe

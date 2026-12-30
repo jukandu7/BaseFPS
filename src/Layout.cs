@@ -79,7 +79,7 @@ namespace BaseFps {
     internal sealed class Plan {
         internal string Profile, Reason, Group;
         internal Mode Effective;
-        internal bool Show;
+        internal bool Show, EnableTotal;
         internal bool Fallback { get { return Reason.Length>0; } }
     }
 
@@ -122,11 +122,12 @@ namespace BaseFps {
             return string.Join(";",result);
         }
 
-        internal static Plan Make(string original,string defaults,Mode mode,string custom,bool manualOSD) {
+        internal static Plan Make(string original,string defaults,Mode mode,string custom,bool manualOSD,bool startAtLogin=false) {
             var cfg=new Ini(original);
             var def=new Ini(defaults);
             var list=cfg.Get("Settings","Sources").Split(',').Where(s=>s.Trim().Length>0).ToList();
-            if (list.Count==0) throw new InvalidOperationException("Run Afterburner, save your monitoring settings and try again.");
+            if(list.Count==0 && original.Length>0 && !cfg.Sections().Any(s=>Ini.Eq(s,"Settings")))
+                throw new InvalidOperationException("Afterburner could not read the monitoring profile. Check its format before retrying.");
             int oldIndex=list.FindIndex(s=>IsSource(s,"Base FPS"));
             list.RemoveAll(s=>IsSource(s,"Base FPS"));
             int index=list.FindIndex(s=>IsSource(s,"Framerate"));
@@ -137,9 +138,7 @@ namespace BaseFps {
             string reason="";
             var edits=new Dictionary<string,string>();
             if (mode==Mode.Automatic) {
-                if (index<0 || list[index].TrimStart().StartsWith("-") || cfg.Get(Main,"ShowInOSD")!="1")
-                    reason="The Framerate text sensor is hidden or missing.";
-                else if(cfg.Get(Main,"OSDItemType","0")!="0")
+                if(cfg.Get(Main,"OSDItemType","0")!="0")
                     reason="Framerate uses a graph or a mixed display.";
                 else if(!Regex.IsMatch(number,@"^\d{1,3}$") ||
                         (!def.Sections().Any(s=>Ini.Eq(s,section)) && !cfg.Sections().Any(s=>Ini.Eq(s,section))))
@@ -157,7 +156,14 @@ namespace BaseFps {
                 }
             }
             Mode actual=reason.Length==0 ? mode : Mode.Standalone;
+            bool enableTotal=false;
             if(actual==Mode.Automatic) {
+                enableTotal=index<0 || list[index].TrimStart().StartsWith("-") || cfg.Get(Main,"ShowInOSD")!="1";
+                if(index<0) {
+                    index=list.FindLastIndex(s=>!s.TrimStart().StartsWith("-"))+1;
+                    list.Insert(index,"+Framerate");
+                } else if(list[index].TrimStart().StartsWith("-")) list[index]="+Framerate";
+                if(enableTotal) cfg.Set(Main,"ShowInOSD","1");
                 foreach(var edit in edits) cfg.Set(section,edit.Key,edit.Value);
             } else if(actual==Mode.Standalone) {
                 // A distinct group prevents a merge even if someone already has a "Base" group.
@@ -177,12 +183,16 @@ namespace BaseFps {
                 (actual==Mode.Custom && oldIndex>=0 ? Math.Min(oldIndex,list.Count) : list.FindLastIndex(s=>!s.TrimStart().StartsWith("-"))+1);
             list.Insert(insert,"+Base FPS");
             cfg.Set("Settings","Sources",string.Join(",",list));
+            if(startAtLogin && cfg.Get("Settings","StartWithWindows","0")!="1") {
+                cfg.Set("Settings","StartWithWindows","1");
+                cfg.Set("Settings","StartMinimized","1");
+            }
             cfg.Set("Monitoring","BaseFPS.dll","1");
             cfg.Set(Source,"ShowInOSD",show?"1":"0");
             cfg.Set(Source,"Group",group);
             if(actual!=Mode.Custom || cfg.Get(Source,"OSDItemType").Length==0)
                 cfg.Set(Source,"OSDItemType","0");
-            return new Plan {Profile=cfg.ToString(), Group=group, Reason=reason, Effective=actual, Show=show};
+            return new Plan {Profile=cfg.ToString(), Group=group, Reason=reason, Effective=actual, Show=show, EnableTotal=enableTotal};
         }
     }
 }

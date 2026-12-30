@@ -4,6 +4,7 @@ using System.Text;
 using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
+using System.IO.MemoryMappedFiles;
 
 namespace BaseFps {
     internal static class Tests {
@@ -33,13 +34,44 @@ namespace BaseFps {
             Check(Auto(Profile.Replace("Group=Frames","Group=")).Group=="<APP>","default API group");
             Check(Auto(Profile.Replace("OSDLayout=1","OSDLayout=0")).Effective==Mode.Automatic,"classic");
             Check(Auto(Profile.Replace("Group=Frames",@"Group=<APP>\n<S=80>fps")).Group==@"<APP>\n<S=80>fps","rich group");
-            foreach(string other in new[]{Profile.Replace("ShowInOSD=1","ShowInOSD=0"),
-                Profile.Replace("+Framerate","-Framerate"),Profile.Replace("+Framerate,",""),
-                Profile.Replace("OSDItemType=0","OSDItemType=1"),Profile.Replace("OSDLayout=1","OSDLayout=90"),
+            foreach(string hidden in new[]{Profile.Replace("ShowInOSD=1","ShowInOSD=0"),
+                Profile.Replace("+Framerate","-Framerate"),Profile.Replace("+Framerate,","")}) {
+                var enabled=Auto(hidden);
+                Check(enabled.EnableTotal && !enabled.Fallback,"inline setup enables total");
+                var profile=new Ini(enabled.Profile);
+                Check(profile.Get("Settings","Sources").Contains("+Framerate,+Base FPS") &&
+                      profile.Get("Source Framerate","ShowInOSD")=="1","visible FPS and base");
+                Check(!Auto(enabled.Profile).EnableTotal && Auto(enabled.Profile).Profile==enabled.Profile,"reapply enabled counter");
+            }
+            foreach(string other in new[]{Profile.Replace("OSDItemType=0","OSDItemType=1"),Profile.Replace("OSDLayout=1","OSDLayout=90"),
                 Profile.Replace("<C2>:50,51","<C2>:!unknown")}){
                 var fallback=Auto(other);
                 Check(fallback.Fallback && fallback.Effective==Mode.Standalone && fallback.Show,"fallback");
                 Check(fallback.Profile.Contains("Group=Base\r\n") && !fallback.Profile.Contains("B5E"),"safe fallback");
+            }
+            var blank=Auto("");
+            Check(blank.EnableTotal && new Ini(blank.Profile).Get("Settings","Sources")=="+Framerate,+Base FPS","no saved settings");
+            Check(!blank.Profile.Contains("StartWithWindows"),"startup opt-in only");
+            var startup=Layout.Make(Profile,Defaults,Mode.Automatic,"",false,true).Profile;
+            Check(startup.Contains("StartWithWindows=1") && startup.Contains("StartMinimized=1"),"start minimized");
+            string existing=startup.Replace("StartMinimized=1","StartMinimized=0");
+            Check(Auto(existing).Profile==existing,"preserve existing startup setting");
+            Check(Layout.Make(Profile.Replace("+Framerate","-Framerate"),Defaults,Mode.Custom,"",false).Profile.Contains("-Framerate"),"custom has no forced FPS row");
+            Check(!Auto(Profile.Replace("OSDItemType=0","OSDItemType=1")).EnableTotal,"graph preserved");
+            using(var mm=MemoryMappedFile.CreateNew(null,32+2*1324))
+            using(var view=mm.CreateViewAccessor()){
+                view.Write(0,0x4d41484d); view.Write(4,0x20000);view.Write(8,32);view.Write(12,2);view.Write(16,1324);
+                view.Write(32+1320,0x50);view.Write(32+1312,1);
+                Check(!Requirements.SensorsReady(view,true,true),"missing plugin sensor");
+                view.Write(32+1324+1320,0xb5e);view.Write(32+1324+1312,1);
+                Check(Requirements.SensorsReady(view,true,true),"idle sensors registered");
+                view.Write(32+1312,0);
+                Check(!Requirements.SensorsReady(view,true,true),"missing inline total");
+                Check(Requirements.SensorsReady(view,false,true),"standalone has no total requirement");
+                view.Write(32+1324+1312,0);
+                Check(Requirements.SensorsReady(view,false,false),"custom external sensor");
+                view.Write(12,8000);
+                Check(!Requirements.SensorsReady(view,false,false),"malformed sensor count");
             }
             var separate=Layout.Make(p.Profile,Defaults,Mode.Standalone,"",true);
             Check(separate.Group=="Base" && separate.Profile.Contains("+Frametime,+Base FPS,-CPU usage"),"separate row");
@@ -58,6 +90,18 @@ namespace BaseFps {
             Directory.CreateDirectory(Path.Combine(root,"Plugins","Monitoring"));
             string file=Path.Combine(root,"Profiles","MSIAfterburner.cfg");
             File.WriteAllText(Path.Combine(root,"MSIAfterburner.cfg"),Defaults);
+            Check(new Requirements(root,root).Problem!=null,"missing dependencies");
+            var fresh=new Installation(root);
+            Check(!fresh.Installed && fresh.Preview(Mode.Automatic,"Base",false).EnableTotal && !File.Exists(file),"first run preview is read only");
+            bool rolledBack=false;
+            try{fresh.Commit(Mode.Automatic,"Base",false,delegate{throw new IOException("simulated startup failure");});}
+            catch(IOException){rolledBack=true;}
+            Check(rolledBack && !File.Exists(file) && !File.Exists(fresh.Plugin) && !File.Exists(fresh.Prefs),"first run rollback");
+            bool started=false;
+            fresh.Commit(Mode.Automatic,"Base",false,delegate{started=true;},true);
+            Check(started && new Installation(root).StartsWithWindows,"closed host launches after installation");
+            File.Delete(fresh.Plugin);
+            File.Delete(fresh.Prefs);
             File.WriteAllText(file,Profile,Encoding.Unicode);
             byte[] first=File.ReadAllBytes(file);
             var setup=new Installation(root);
@@ -84,6 +128,11 @@ namespace BaseFps {
             File.WriteAllBytes(setup.Plugin,originalPlugin);
             if(args.Contains("--local")){
                 var installed=new Installation(Installation.FindRoot());
+                var deps=new Requirements(installed.Root,Requirements.ServerRoot());
+                Check(deps.Problem==null,"validate dependencies");
+                Check(new Requirements(installed.Root,root).Problem.Contains("RTSS"),"missing RTSS");
+                Console.WriteLine("RTSS running {0}, Base FPS sensor registered {1}",Requirements.ServerRunning(),
+                    Requirements.Ready(installed.Preview(Mode.Automatic,"Base",false)));
                 // Exercise upgrading a disposable copy, never the real installation.
                 var testInstall=new Installation(root);
                 File.Copy(installed.Plugin,testInstall.Plugin,true);
@@ -102,6 +151,21 @@ namespace BaseFps {
             }
             if(args.Contains("--preview")){
                 Application.EnableVisualStyles();
+                string firstRoot=Path.Combine(root,"fresh");
+                Directory.CreateDirectory(Path.Combine(firstRoot,"Plugins","Monitoring"));
+                File.WriteAllText(Path.Combine(firstRoot,"MSIAfterburner.cfg"),Defaults);
+                using(var firstForm=new Setup(new Installation(firstRoot))){
+                    firstForm.ShowInTaskbar=false;
+                    firstForm.StartPosition=FormStartPosition.Manual;
+                    firstForm.Location=new Point(-30000,-30000);
+                    firstForm.Show();
+                    Application.DoEvents();
+                    using(var img=new Bitmap(firstForm.Width,firstForm.Height)){
+                        firstForm.DrawToBitmap(img,new Rectangle(Point.Empty,firstForm.Size));
+                        img.Save("out/FirstRun.png");
+                    }
+                    firstForm.Close();
+                }
                 foreach(Mode mode in Enum.GetValues(typeof(Mode))){
                     setup.Commit(mode,"Games",false,null);
                     using(var form=new Setup(new Installation(root))){

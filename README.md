@@ -18,6 +18,14 @@ Setup initializes the monitoring profile if needed, backs up existing settings a
 
 The monitoring plugin was tested on Windows with MSI Afterburner 4.6.6 and RTSS 7.3.7. Setup uses .NET Framework 4.5 or newer and is unsigned.
 
+## How to update
+
+1. Download **BaseFPS-Setup.exe** from the [latest release](https://github.com/jukandu7/BaseFPS/releases/latest).
+2. Run it and leave the overlay style box unticked to keep your current look.
+3. Click **Apply settings**.
+
+There is no need to uninstall first. Setup backs up your files, replaces the plugin, keeps your layout and placement, and restarts Afterburner. BaseFPS does not check for updates itself. From 1.3.1 on, setup shows its version at the top of the window.
+
 ## Change the display
 
 Run setup again, choose **Placement** and click **Apply settings**.

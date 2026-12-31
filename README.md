@@ -49,8 +49,10 @@ After changing the Framerate group or switching layouts, run setup again and rea
 | Marvel Rivals, FSR frame generation, RTX 5070 Ti | Verified live on 2026-12-31. 128 to 158 base against 255 to 317 total, a steady 2.0x. The FSR library in the game (1.0.1.41314) has no frame type reporting, so the marker method cannot work there. |
 | Marvel Rivals, FSR frame generation, Reflex Off, On and On + Boost | Reported working by the user on the same PC |
 | Marvel Rivals, FSR frame generation, Intel XeLL | Reported working by the user on the same PC after XeLL events were added |
-| Any game with frame generation off | Simulated only |
-| DLSS FG and MFG, XeSS FG with the timestamp count | Simulated only at 2x to 6x |
+| Marvel Rivals, frame generation off, Reflex on | Verified live on 2026-12-31. 227 to 235 counted against 236 to 239 total, and Base FPS stays hidden |
+| Other games with frame generation off | Simulated only |
+| Marvel Rivals, XeSS frame generation | Reported working by the user on the same PC. Readings were not captured. |
+| DLSS FG and MFG | Simulated only at 2x to 6x with the timestamp count |
 | AMD and Intel GPUs | Not tested. Reflex timestamps are unavailable, so these depend on the marker methods. |
 | NVIDIA Smooth Motion | Not tested. Works only if RTSS counts the generated frames in the total and the game provides Reflex data. |
 | AMD Fluid Motion Frames (AFMF) | Not supported. The driver adds frames after the point RTSS counts, so the total already is the base rate and nothing is shown. |

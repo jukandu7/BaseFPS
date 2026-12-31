@@ -31,6 +31,7 @@ namespace BaseFps {
         internal const string MarkerBuild="EEE0E27A07119AE431952F0D00EE1E8953303CF8F6BFFB4D7D1B79C672584E89";
         internal const string Release100="C8457F7B461D6B8B7C63AEAFDFB54A4CE88F8D8F758B8126250B829C908617B5";
         internal const string ClockBuild="8B65FB8B7710DC59657926AE15342534C9DB8015DF035489A0A6B3E1BB282F48";
+        internal const string Release130="2D303AF36EE581E69A1D7C948A5C9B9AD441A38DA99C1C231A40A13A142EF48E";
         internal const string Release120="2F0683B89E912EB3FF8A0C4701981FD15CB02CDFE8CFAC77958E1D687835C006";
         internal readonly string Root,Profile,Plugin,Prefs,Defaults,Executable;
         internal readonly byte[] Payload;
@@ -175,6 +176,55 @@ namespace BaseFps {
                 if(closed && !NeedsRestart) StartHost();
             }
         }
+        // Plugins from 1.3.1 on carry a product name. The list covers older ones.
+        bool Recognized(byte[] dll) {
+            return dll.SequenceEqual(Payload) ||
+                Ini.Eq(FileVersionInfo.GetVersionInfo(Plugin).ProductName,"BaseFPS") ||
+                new[]{Previous,InlineBuild,MarkerBuild,Release100,ClockBuild,Release120,Release130}.Contains(Digest(dll));
+        }
+        internal void Uninstall() {
+            if(!Ini.Eq(Root,FindRoot()))
+                throw new InvalidOperationException("Could not verify the registered MSI Afterburner installation.");
+            bool closed=false;
+            try {
+                closed=CloseHost();
+                Remove();
+            } finally {
+                if(closed && !NeedsRestart) StartHost();
+            }
+        }
+        // Backs up and removes the plugin, its settings and its overlay entry.
+        internal void Remove() {
+            var paths=new[]{Profile,Prefs,Plugin};
+            foreach(string path in new[]{Root,Path.Combine(Root,"Plugins"),Path.GetDirectoryName(Plugin),
+                    Path.GetDirectoryName(Profile),Backups}.Concat(paths)) RejectLink(path);
+            var before=paths.Select(p=>File.Exists(p)?File.ReadAllBytes(p):null).ToArray();
+            if(before[2]!=null && !Recognized(before[2]))
+                throw new InvalidOperationException("The installed BaseFPS.dll was not recognized, so nothing was removed.");
+            if(before[1]!=null && !Encoding.UTF8.GetString(before[1]).StartsWith("; BaseFPS display settings"))
+                throw new InvalidOperationException("An unrelated BaseFPS.cfg exists. Nothing was removed.");
+            byte[] clean=null;
+            if(before[0]!=null) {
+                var doc=new Document(before[0]);
+                clean=doc.Encode(Layout.Without(doc.Text));
+            }
+            Backup=Path.Combine(Backups,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
+            Directory.CreateDirectory(Backup);
+            for(int i=0;i<3;i++)
+                if(before[i]!=null) File.WriteAllBytes(Path.Combine(Backup,Path.GetFileName(paths[i])),before[i]);
+            int last=-1;
+            try {
+                var next=new[]{clean,null,null};
+                for(int i=0;i<3;i++) {
+                    if(before[i]==null) continue;
+                    last=i;
+                    Write(paths[i],next[i]);
+                }
+            } catch {
+                for(int i=last;i>=0;i--) if(before[i]!=null) Write(paths[i],before[i]);
+                throw;
+            }
+        }
         internal Plan Commit(Mode mode,string group,bool show,Action afterWrite,bool startAtLogin=false,bool preset=false,bool restore=false) {
             if(preset) mode=Mode.Automatic;
             string backups=Backups;
@@ -182,8 +232,7 @@ namespace BaseFps {
             foreach(string path in new[]{Root,Path.Combine(Root,"Plugins"),Path.GetDirectoryName(Plugin),
                     Path.GetDirectoryName(Profile),backups}.Concat(paths)) RejectLink(path);
             var before=paths.Select(p=>File.Exists(p)?File.ReadAllBytes(p):null).ToArray();
-            if(before[0]!=null && !before[0].SequenceEqual(Payload) &&
-                !new[]{Previous,InlineBuild,MarkerBuild,Release100,ClockBuild,Release120}.Contains(Digest(before[0])))
+            if(before[0]!=null && !Recognized(before[0]))
                 throw new InvalidOperationException("An unrecognized BaseFPS.dll already exists. Back it up and move it out of the plugin folder first.");
             if(before[1]!=null && !Encoding.UTF8.GetString(before[1]).StartsWith("; BaseFPS display settings"))
                 throw new InvalidOperationException("An unrelated BaseFPS.cfg exists. Setup left it untouched.");

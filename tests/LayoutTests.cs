@@ -44,6 +44,58 @@ namespace BaseFps {
             Check(Style(one.Replace("OSDLayout=3","OSDLayout=90")).Effective==Mode.Automatic,"preset replaces unknown layout");
             Check(Style(one.Replace("\r\n","\n")).Profile.IndexOf('\r')<0,"preset line endings");
         }
+        static void TestUninstall(string root,string file){
+            Check(System.Diagnostics.FileVersionInfo.GetVersionInfo(@"out\BaseFPS.dll").FileVersion==
+                typeof(Installation).Assembly.GetName().Version.ToString(),"plugin and setup versions match");
+            Check(File.ReadAllText(@"src\Setup.manifest").Contains("version=\""+typeof(Installation).Assembly.GetName().Version+"\""),"manifest version matches");
+            using(var window=new Setup(new Installation(root)))
+                Check(window.Text.Contains(Setup.Release) && window.Controls.OfType<Label>().Any(l=>l.Text.StartsWith("BASEFPS "+Setup.Release+" ")),"setup shows its version");
+            byte[] saved=File.ReadAllBytes(file), dll=null;
+            // Each placement, starting from a profile that never had BaseFPS.
+            foreach(Mode mode in Enum.GetValues(typeof(Mode))){
+                File.WriteAllText(file,Profile,Encoding.Unicode);
+                var app=new Installation(root);
+                app.Commit(mode,"Games",true,null);
+                dll=File.ReadAllBytes(app.Plugin);
+                var extra=new Ini(new Document(File.ReadAllBytes(file)).Text);
+                extra.Set("Settings","Sources",extra.Get("Settings","Sources")+",-Frame gen multiplier,-Base FPS quality");
+                extra.Set("Source Base FPS quality","ShowInOSD","0");
+                File.WriteAllText(file,extra.ToString(),Encoding.Unicode);
+                app=new Installation(root);
+                app.Remove();
+                string left=File.ReadAllText(file,Encoding.Unicode);
+                // Inline placement may leave a copy of Afterburner's own default rule.
+                Check((mode==Mode.Automatic?left.Replace("ValueColorTag=<C4>:50\r\n",""):left)==Profile,"uninstall leaves the original profile "+mode);
+                Check(!File.Exists(app.Plugin) && !File.Exists(app.Prefs) && !new Installation(root).Installed,"plugin files removed");
+                Check(File.ReadAllBytes(Path.Combine(app.Backup,"BaseFPS.dll")).SequenceEqual(dll) &&
+                    File.Exists(Path.Combine(app.Backup,"MSIAfterburner.cfg")),"uninstall backup");
+                app.Remove();
+                Check(File.ReadAllText(file,Encoding.Unicode)==left,"uninstall twice");
+            }
+            var again=new Installation(root);
+            again.Commit(Mode.Automatic,"",false,null);
+            Check(again.Installed,"reinstall");
+            string styled=Style(Profile).Profile;
+            Check(!Layout.Without(styled).Contains("B5E") && !Layout.Without(styled).Contains("Base FPS"),"uninstall after style");
+            Check(Layout.Without("")=="","uninstall without settings");
+            // A different build with the product name is ours, a file without it is not.
+            File.WriteAllBytes(again.Plugin,dll.Concat(new byte[]{1,2,3}).ToArray());
+            again.Commit(Mode.Automatic,"",false,null);
+            Check(File.ReadAllBytes(again.Plugin).SequenceEqual(dll),"future build recognized");
+            File.WriteAllText(again.Plugin,"unrelated plugin");
+            string profile=File.ReadAllText(file,Encoding.Unicode);
+            bool refused=false;
+            try{new Installation(root).Remove();} catch(InvalidOperationException){refused=true;}
+            Check(refused && File.ReadAllText(again.Plugin)=="unrelated plugin" && File.ReadAllText(file,Encoding.Unicode)==profile,"unrelated plugin kept");
+            File.WriteAllBytes(again.Plugin,dll);
+            // A locked plugin must leave everything as it was.
+            bool blocked=false;
+            using(File.Open(again.Plugin,FileMode.Open,FileAccess.Read,FileShare.Read))
+                try{new Installation(root).Remove();}
+                catch(IOException){blocked=true;} catch(UnauthorizedAccessException){blocked=true;}
+            Check(blocked && File.ReadAllText(file,Encoding.Unicode)==profile && File.Exists(again.Prefs) && File.Exists(again.Plugin),"failed uninstall rolls back");
+            File.WriteAllBytes(file,saved);
+        }
         static void TestRestore(string root,string file){
             Func<string> read=()=>new Document(File.ReadAllBytes(file)).Text;
             foreach(Mode mode in Enum.GetValues(typeof(Mode))){
@@ -189,6 +241,7 @@ namespace BaseFps {
             setup.Commit(Mode.Custom,"Games",true,null);
             Check(new Installation(root).CurrentGroup=="Games","custom remembered");
             TestRestore(root,file);
+            TestUninstall(root,file);
             byte[] originalPlugin=File.ReadAllBytes(setup.Plugin);
             File.WriteAllText(setup.Plugin,"unrelated plugin");
             bool rejected=false;
@@ -247,6 +300,7 @@ namespace BaseFps {
                     firstForm.Location=new Point(-30000,-30000);
                     firstForm.Show();
                     Application.DoEvents();
+                    Check(!firstForm.Controls.OfType<LinkLabel>().Single().Visible,"no uninstall before install");
                     using(var img=new Bitmap(firstForm.Width,firstForm.Height)){
                         firstForm.DrawToBitmap(img,new Rectangle(Point.Empty,firstForm.Size));
                         img.Save("out/FirstRun.png");
@@ -261,6 +315,8 @@ namespace BaseFps {
                     form.Show();
                     form.Controls.OfType<CheckBox>().First(b=>b.Text.Contains("style")).Checked=true;
                     Application.DoEvents();
+                    var link=form.Controls.OfType<LinkLabel>().Single();
+                    Check(link.Visible && !form.Controls.Cast<Control>().Any(c=>c!=link && c.Visible && c.Bounds.IntersectsWith(link.Bounds)),"uninstall link not covered");
                     using(var img=new Bitmap(form.Width,form.Height)){
                         form.DrawToBitmap(img,new Rectangle(Point.Empty,form.Size));
                         img.Save("out/Style.png");

@@ -132,6 +132,42 @@ static void testMeter(Kind kind) {
            kind==Kind::xefg ? "XeFG" : "FSR");
 }
 
+// Starts a trace and ends without cleaning up, like a crashed Afterburner.
+constexpr GUID crashId = {0x1049aed9,0x7317,0x45aa,{0xab,0x56,0x07,0xdd,0xfa,0x70,0x92,0x3b}};
+constexpr auto crashName = L"BaseFPS-Test-Crash";
+static int crash() {
+    Session session;
+    const ULONG error = session.update(GetCurrentProcessId(),crashId,crashName);
+    TerminateProcess(GetCurrentProcess(),error ? error : 77);
+    return 0;
+}
+static int recovers() {
+    WCHAR command[MAX_PATH+16];
+    GetModuleFileNameW(nullptr,command+1,MAX_PATH);
+    command[0] = L'"';
+    wcscat_s(command,L"\" --crash");
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr,command,nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)) return 1;
+    WaitForSingleObject(pi.hProcess,10000);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess,&code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    struct { EVENT_TRACE_PROPERTIES p; WCHAR name[128]; } query{};
+    query.p.Wnode.BufferSize = sizeof query;
+    query.p.LoggerNameOffset = offsetof(decltype(query),name);
+    const ULONG left = ControlTraceW(0,crashName,&query.p,EVENT_TRACE_CONTROL_QUERY);
+    Session first, second;
+    const ULONG taken = first.update(GetCurrentProcessId(),crashId,crashName);
+    const ULONG refused = second.update(GetCurrentProcessId(),crashId,crashName);
+    const bool kept = first.running();
+    first.stop();
+    second.stop();
+    printf("Crash recovery: child %lu, abandoned trace query %lu, recovered %lu, second owner refused %lu\n",code,left,taken,refused);
+    return code==77 && !left && !taken && kept && refused==ERROR_ALREADY_EXISTS ? 0 : 1;
+}
+
 // Optional integration test. A separate GUID keeps test data away from
 // PresentMon, Afterburner and games. No events are written to disk.
 static int live() {
@@ -204,6 +240,7 @@ static int live() {
             Sleep(10);
         }
         const double expected = (frame-1)*1000000.0/(last-start), value = session.gameFps(pid);
+        session.stop(); // Windows would keep the trace running after this test.
         printf("Live XeLL expected %.1f measured %.1f, error %lu\n",expected,value,error);
         if (error || std::abs(expected-value)>expected*0.15+1) result = 4;
     }
@@ -211,10 +248,11 @@ static int live() {
     return result;
 }
 int main(int argc,char** argv) {
+    if (argc==2 && !strcmp(argv[1],"--crash")) return crash();
     testPcl();
     testWireFormat();
     testAppEvents();
     testMeter(Kind::xefg);
     testMeter(Kind::fsr);
-    return argc==2 && !strcmp(argv[1],"--live") ? live() : 0;
+    return argc==2 && !strcmp(argv[1],"--live") ? (recovers() ? 9 : live()) : 0;
 }

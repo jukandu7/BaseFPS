@@ -71,6 +71,13 @@ namespace BaseFps {
                 lines.Insert(end,key+"="+value);
             }
         }
+        internal void RemoveSection(string section) {
+            int head=lines.FindIndex(l=>{var m=Header.Match(l);return m.Success && Eq(m.Groups[1].Value.Trim(),section);});
+            if(head<0) return;
+            int end=head+1;
+            while(end<lines.Count && !Header.IsMatch(lines[end])) end++;
+            lines.RemoveRange(head,end-head);
+        }
         // Drops the section header too when nothing else is left in it.
         internal void Remove(string section,string key) {
             int end;
@@ -93,6 +100,26 @@ namespace BaseFps {
     }
 
     internal static class Layout {
+        static readonly string[] Own={"Base FPS","Frame gen multiplier","Base FPS quality"};
+        // Takes BaseFPS out of a profile and leaves everything else as it is.
+        // A layout rule that setup copied from Afterburner's defaults stays: it
+        // changes nothing, and it could just as well have been the user's own.
+        internal static string Without(string original) {
+            if(original.Length==0) return original;
+            var cfg=new Ini(original);
+            string all=cfg.Get("Settings","Sources",null);
+            if(all!=null) cfg.Set("Settings","Sources",string.Join(",",all.Split(',').Where(s=>!Own.Any(o=>IsSource(s,o)))));
+            foreach(string own in Own) cfg.RemoveSection("Source "+own);
+            cfg.Remove("Monitoring","BaseFPS.dll");
+            foreach(string section in cfg.Sections().Where(s=>Regex.IsMatch(s,@"^OSDLayout\d+$",RegexOptions.IgnoreCase)).ToList())
+                foreach(string key in Styles) {
+                    string old=cfg.Get(section,key,null);
+                    if(old==null || old.IndexOf(Id,StringComparison.OrdinalIgnoreCase)<0) continue;
+                    try {cfg.Set(section,key,Style(old,false,false));}
+                    catch(FormatException) {} // Not written by setup.
+                }
+            return cfg.ToString();
+        }
         const string Source="Source Base FPS", Main="Source Framerate", Id="B5E";
         static readonly string[] Styles={"GroupColorTag","GroupSizeTag","ValueColorTag",
             "UnitsColorTag","ValueSizeTag","UnitsSizeTag","ValueAlignmentTag","UnitsAlignmentTag"};

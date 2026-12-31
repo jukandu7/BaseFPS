@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cfloat>
 #include <cstring>
+#include <cwchar>
 #include <initializer_list>
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "tdh.lib")
@@ -245,6 +246,7 @@ class Session {
     GUID source{};
     TRACEHANDLE controller = 0, consumer = INVALID_PROCESSTRACE_HANDLE;
     HANDLE thread = nullptr;
+    HANDLE alive = nullptr;
     Time nextFlush = 0, retry = 0;
     ULONG lost = 0;
 
@@ -282,11 +284,33 @@ class Session {
         auto handle = static_cast<Session*>(arg)->consumer;
         return ProcessTrace(&handle,1,nullptr,nullptr);
     }
+    // Windows keeps a trace running after its program crashes, which would block
+    // ours until a restart. The marker disappears with its process, so a trace
+    // without one was abandoned.
+    bool claim(const wchar_t* name) {
+        WCHAR marker[128];
+        if (swprintf_s(marker,L"Global\\%ls-Owner",name) < 0) return false;
+        alive = CreateMutexW(nullptr,FALSE,marker);
+        if (alive && GetLastError() != ERROR_ALREADY_EXISTS) return true;
+        release();
+        return false;
+    }
+    void release() {
+        if (alive) CloseHandle(alive);
+        alive = nullptr;
+    }
     ULONG start(DWORD pid, const GUID& guid, const wchar_t* name) {
+        if (!claim(name)) return ERROR_ALREADY_EXISTS; // Another plugin is using it.
         Properties props;
         TRACEHANDLE handle = 0;
         ULONG error = StartTraceW(&handle,name,&props.p);
-        if (error != ERROR_SUCCESS) return error; // Never take over another session.
+        if (error == ERROR_ALREADY_EXISTS) {
+            Properties old;
+            ControlTraceW(0,name,&old.p,EVENT_TRACE_CONTROL_STOP);
+            props = Properties();
+            error = StartTraceW(&handle,name,&props.p);
+        }
+        if (error != ERROR_SUCCESS) return error;
         controller = handle;
         source = guid;
         AcquireSRWLockExclusive(&lock);
@@ -328,6 +352,7 @@ public:
             ControlTraceW(controller,nullptr,&props.p,EVENT_TRACE_CONTROL_STOP);
             controller = 0;
         }
+        release();
         if (consumer != INVALID_PROCESSTRACE_HANDLE) {
             CloseTrace(consumer);
         }
@@ -388,6 +413,7 @@ public:
         ReleaseSRWLockShared(&lock);
         return result;
     }
+    bool running() const { return controller != 0; }
     double gameFps(DWORD pid) {
         AcquireSRWLockShared(&lock);
         double result = 0;

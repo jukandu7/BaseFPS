@@ -6,6 +6,7 @@
 *.log
 *.user
 *.obj
+*.res
 *.lib
 *.exp
 *.pdb

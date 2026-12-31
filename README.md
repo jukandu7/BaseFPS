@@ -80,7 +80,7 @@ Frame generators such as FSR present their generated frames through the applicat
 
 BaseFPS uses the foreground process reported by RTSS. It subscribes to Intel-PresentMon and NVIDIA PCL through Event Tracing for Windows (ETW), filters by process ID and measures frame intervals over roughly one second. Explicit frame types take priority, followed by repeated frame IDs, the Reflex timestamp count, game present markers and the GPU timing estimate. If a count shows no gap from the total, frame generation is treated as off and the estimate is ignored. While timestamps are arriving, the plugin checks RTSS shared memory about once per millisecond and leaves out intervals where a late check could have hidden a frame. A pause, process change or stale data clears the corresponding reading. The plugin does not assume a multiplier, install a service, launch PresentMon, read game logs or save trace files.
 
-**Permissions.** Afterburner needs permission to start a [real-time ETW session](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew). An elevated Afterburner process normally has this permission. Without access, BaseFPS continues with the Reflex timestamp count and estimate. Setup does not change account permissions.
+**Permissions.** Afterburner needs permission to start a [real-time ETW session](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew). An elevated Afterburner process normally has this permission. Without access, BaseFPS continues with the Reflex timestamp count and estimate. Setup does not change account permissions. If Afterburner crashes, Windows can keep the old tracing session open. BaseFPS closes that leftover session the next time it starts.
 
 Allow a few seconds of steady gameplay. Compatibility depends on which frame data the game, graphics driver and RTSS provide. A working total FPS counter alone cannot identify the original frames. BaseFPS stays blank if it cannot distinguish them. Timing estimates can miss frame generation or misidentify a timing gap.
 
@@ -92,7 +92,7 @@ All paths below are relative to the MSI Afterburner installation folder.
 
 - The plugin and its display settings are in `Plugins\Monitoring\BaseFPS.dll` and `Plugins\Monitoring\BaseFPS.cfg`.
 - Setup updates `Profiles\MSIAfterburner.cfg`. Before making changes, it saves the existing profile and any previous plugin files under `Profiles\BaseFPS Backups` in a dated folder.
-- To remove the plugin, disable Base FPS in Monitoring, exit Afterburner completely and remove the two BaseFPS files from `Plugins\Monitoring`. Restart Afterburner.
+- To remove BaseFPS, run setup again and click **Uninstall** at the top right. It backs up your settings, removes the plugin and its Base FPS entry, and restarts Afterburner if it was open. The rest of your overlay stays as it is. If you applied the optional overlay style and want your old overlay back, use **Restore previous overlay** first. Afterburner and RTSS are not uninstalled, the backup folder is kept, and so is the sign-in option if you turned it on.
 - To restore a previous configuration, exit Afterburner, keep a copy of the current files and copy the desired backup files back to their original locations. Restoring a whole profile also reverts any later settings changes.
 
 ## Build from the source ZIP
@@ -103,6 +103,6 @@ Run `build.cmd` to compile the 32-bit plugin and setup tool and run the syntheti
 
 The tests replay identical timing data under different application names, foreground processes and RTSS graphics API flags. They check that the same input gives the same result and that switching processes clears old samples. These are simulated inputs. Actual games can expose different data, and native FSR and XeFG marker support still needs in-game validation.
 
-For an optional Windows tracing test, run `out\MarkerTests.exe --live` in an elevated prompt. It sends synthetic XeFG and FSR frames with a separate test provider, compares the measured FPS against the emission rate, and checks that the value clears when generation stops. This test does not require a game.
+For an optional Windows tracing test, run `out\MarkerTests.exe --live` in an elevated prompt. It sends synthetic XeFG and FSR frames with a separate test provider, compares the measured FPS against the emission rate, and checks that the value clears when generation stops. It also ends a process in the middle of tracing and checks that the abandoned session is recovered. This test does not require a game.
 
 To check a running game, run `out\LiveTests.exe 15`. It prints the total, counted and estimated rates twice a second without installing anything.

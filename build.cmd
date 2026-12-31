@@ -6,7 +6,8 @@ if not defined RTSS_SDK set "RTSS_SDK=%ProgramFiles(x86)%\RivaTuner Statistics S
 if not exist out mkdir out
 set "FLAGS=/nologo /std:c++17 /EHsc /W4 /O2 /MT /I"%AB_SDK%" /I"%RTSS_SDK%""
 set "CSC=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
-cl %FLAGS% /LD src\BaseFPS.cpp /Fo:out\BaseFPS.obj /link /OUT:out\BaseFPS.dll /IMPLIB:out\BaseFPS.lib /DYNAMICBASE /NXCOMPAT || exit /b 1
+rc /nologo /fo out\BaseFPS.res src\BaseFPS.rc || exit /b 1
+cl %FLAGS% /LD src\BaseFPS.cpp out\BaseFPS.res /Fo:out\BaseFPS.obj /link /OUT:out\BaseFPS.dll /IMPLIB:out\BaseFPS.lib /DYNAMICBASE /NXCOMPAT || exit /b 1
 cl %FLAGS% tests\PluginTests.cpp /Fo:out\PluginTests.obj /Fe:out\PluginTests.exe /link /IMPLIB:out\PluginTests.lib || exit /b 1
 out\PluginTests.exe || exit /b 1
 cl %FLAGS% tests\MarkerTests.cpp /Fo:out\MarkerTests.obj /Fe:out\MarkerTests.exe || exit /b 1

@@ -16,6 +16,7 @@ namespace BaseFps {
         readonly Button apply=new Button();
         readonly Button cancel=new Button();
         readonly Button restore=new Button();
+        readonly LinkLabel remove=new LinkLabel();
         readonly Panel preview=new Panel();
         readonly Label note;
         readonly Color ink=Color.FromArgb(23,35,49), muted=Color.FromArgb(68,85,101),
@@ -32,10 +33,12 @@ namespace BaseFps {
             Controls.Add(c);
             return c;
         }
+        // Taken from the build, see Version.cs.
+        internal static readonly string Release=typeof(Setup).Assembly.GetName().Version.ToString(3);
         internal Setup(Installation installation){
             app=installation;
             SuspendLayout();
-            Text="BaseFPS  /  MSI Afterburner";
+            Text="BaseFPS "+Release+"  /  MSI Afterburner";
             Font=new Font("Segoe UI",10);
             AutoScaleDimensions=new SizeF(96,96);
             AutoScaleMode=AutoScaleMode.Dpi;
@@ -46,7 +49,7 @@ namespace BaseFps {
             MaximizeBox=false;
             ShowIcon=false;
             ClientSize=new Size(558,560);
-            Caption(app.Installed?"BASEFPS   /   DISPLAY SETTINGS":"BASEFPS   /   PLUGIN SETUP",24,18,502,21,9,accent,true);
+            Caption("BASEFPS "+Release+(app.Installed?"   /   DISPLAY SETTINGS":"   /   PLUGIN SETUP"),24,18,400,21,9,accent,true);
             Caption(app.Installed?"Base FPS display":"Add Base FPS to Afterburner",23,44,510,40,19,ink,true);
             Caption("Placement",24,99,123,28,10,ink,true);
             placement.SetBounds(154,96,378,30);
@@ -86,6 +89,13 @@ namespace BaseFps {
             cancel.FlatAppearance.BorderColor=Color.LightGray;
             cancel.SetBounds(218,497,102,40);
             Controls.Add(cancel);
+            remove.Text="Uninstall";
+            remove.LinkColor=remove.ActiveLinkColor=muted;
+            remove.TextAlign=ContentAlignment.TopRight;
+            remove.SetBounds(432,18,100,22);
+            remove.Visible=app.Installed;
+            remove.LinkClicked+=Uninstall;
+            Controls.Add(remove);
             restore.Text="Restore previous overlay";
             restore.FlatStyle=FlatStyle.Flat;
             restore.FlatAppearance.BorderColor=Color.LightGray;
@@ -190,6 +200,23 @@ namespace BaseFps {
                 g.DrawString("60",font,Brushes.White,410*scale,28*scale);
                 g.DrawString("BASE",font,fps,432*scale,28*scale);
             }
+        }
+        async void Uninstall(object sender,EventArgs e){
+            if(applying || MessageBox.Show(this,"Remove BaseFPS from MSI Afterburner?\n\n"+
+                (app.CanRestore?"The creator’s overlay style stays. To undo it, click No and use Restore previous overlay first.\n\n":
+                "The rest of your overlay stays as it is. ")+"Your settings are backed up and Afterburner will restart if it is open.",
+                "Uninstall BaseFPS",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+            applying=true;
+            Enabled=false; UseWaitCursor=true;
+            try {
+                await Task.Run(()=>app.Uninstall());
+                MessageBox.Show(this,"BaseFPS has been removed.\n\nMSI Afterburner and RTSS are still installed.\n\nBackup folder\n"+app.Backup,
+                    "Uninstall BaseFPS",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                applying=false;
+                Close();
+            } catch(Exception ex) {
+                MessageBox.Show(this,ex.Message,"Uninstall BaseFPS",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            } finally {applying=false;if(!IsDisposed){Enabled=true;UseWaitCursor=false;}}
         }
         void Restore(object sender,EventArgs e){
             if(applying || MessageBox.Show(this,"Bring back the overlay you had before the creator’s style?\n\n"+

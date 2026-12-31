@@ -21,6 +21,74 @@ namespace BaseFps {
             "ValueSizeTag=<S=85>:50;<S=30>:56\r\nUnitsSizeTag=<S=55>:50\r\nValueAlignmentTag=<A0>;<A>:70,71;<A0>\\r:50,51\r\n"+
             "[Source GPU usage]\r\nGroup=GPU\r\nShowInOSD=1\r\n";
         static Plan Auto(string original){return Layout.Make(original,Defaults,Mode.Automatic,"",false);}
+        static Plan Style(string original){return Layout.Make(original,Defaults,Mode.Custom,"x",false,false,true);}
+        static void TestPreset(){
+            const string one="[Settings]\r\nSources=+GPU temperature,+GPU usage,+GPU power,-GPU core clock,-GPU memory usage,-CPU usage,+Other sensor,-Framerate,-Frametime,-Framerate Avg\r\n"+
+                "HwPollPeriod=750\r\nOSDLayout=3\r\n[Source GPU temperature]\r\nShowInOSD=1\r\nGroup=Mine\r\nMaxLimit=95\r\n"+
+                "[Source Other sensor]\r\nShowInOSD=1\r\n[OSDLayout3]\r\nFormatHeader=keep\r\n[Monitoring]\r\nOther.dll=1\r\n";
+            var p=Style(one);
+            var c=new Ini(p.Profile);
+            Check(p.Effective==Mode.Automatic && !p.Fallback && p.Group==Preset.Main,"preset uses inline");
+            Check(c.Get("Settings","Sources")=="+GPU usage,+GPU temperature,+GPU power,+GPU core clock,+GPU memory usage,+CPU usage,"+
+                "+Framerate,+Base FPS,+Frametime,+Framerate Avg,+Other sensor","preset order, missing sensors skipped");
+            Check(c.Get("Source GPU temperature","Group")=="GPU" && c.Get("Source GPU temperature","MaxLimit")=="95","preset keeps other sensor settings");
+            Check(c.Get("Source Other sensor","ShowInOSD")=="0","preset hides other sensors");
+            Check(c.Get("Settings","OSDLayout")=="1" && c.Get("OSDLayout3","FormatHeader")=="keep","preset leaves other layouts");
+            Check(c.Get("Settings","HwPollPeriod")=="750" && c.Get("Monitoring","Other.dll")=="1","preset preserves unrelated settings");
+            Check(c.Get("OSDLayout1","GroupColorTag").EndsWith("56,B5E") && c.Get("Source Frametime","OSDItemType")=="1","preset styles base FPS and graph");
+            Check(Style(p.Profile).Profile==p.Profile && Auto(p.Profile).Profile==p.Profile,"preset idempotence");
+            string two=one.Replace("GPU ","GPU1 ").Replace("+GPU1 temperature,","+GPU1 temperature,-GPU2 usage,-GPU2 temperature,-GPU2 power,-GPU2 core clock,-GPU2 memory usage,-GPU2 fan speed,");
+            Check(Style(two).Profile.Contains("Sources=+GPU1 usage"),"preset keeps the GPU already shown");
+            Check(Style(two.Replace("ShowInOSD=1","ShowInOSD=0")).Profile.Contains("Sources=+GPU2 usage"),"preset picks the GPU with most sensors");
+            Check(new Ini(Style("").Profile).Get("Settings","Sources")=="+Framerate,+Base FPS","preset without saved settings");
+            Check(Style(one.Replace("OSDLayout=3","OSDLayout=90")).Effective==Mode.Automatic,"preset replaces unknown layout");
+            Check(Style(one.Replace("\r\n","\n")).Profile.IndexOf('\r')<0,"preset line endings");
+        }
+        static void TestRestore(string root,string file){
+            Func<string> read=()=>new Document(File.ReadAllBytes(file)).Text;
+            foreach(Mode mode in Enum.GetValues(typeof(Mode))){
+                new Installation(root).Commit(mode,"Games",true,null);
+                Check(!new Installation(root).CanRestore,"nothing to restore before styling "+mode);
+                string before=read();
+                new Installation(root).Commit(mode,"Games",true,null,false,true);
+                Check(read()!=before && new Installation(root).CanRestore,"style applied over "+mode);
+                // Style again, then change placement and an unrelated setting.
+                new Installation(root).Commit(Mode.Automatic,"",false,null,false,true);
+                new Installation(root).Commit(Mode.Standalone,"",false,null);
+                Check(new Installation(root).CanRestore,"first overlay remembered");
+                var edited=new Ini(read());
+                edited.Set("Settings","HwPollPeriod","333");
+                edited.Set("Settings","Sources",edited.Get("Settings","Sources")+",+New sensor");
+                File.WriteAllText(file,edited.ToString(),Encoding.Unicode);
+                var undo=new Installation(root);
+                undo.Commit(Mode.Automatic,"",false,null,false,false,true);
+                var now=new Ini(read());
+                Check(now.Get("Settings","HwPollPeriod")=="333","restore keeps later settings");
+                Check(now.Get("Settings","Sources").EndsWith(",-New sensor"),"restore turns off new sensors");
+                now.Set("Settings","HwPollPeriod",new Ini(before).Get("Settings","HwPollPeriod"));
+                now.Set("Settings","Sources",now.Get("Settings","Sources").Replace(",-New sensor",""));
+                Check(now.ToString()==before,"overlay restored exactly in "+mode);
+                Check(new Installation(root).Selected==mode && !new Installation(root).CanRestore,"placement restored "+mode);
+                Check(File.Exists(Path.Combine(undo.Backup,"MSIAfterburner.cfg")),"restore makes a backup");
+                File.WriteAllText(file,before,Encoding.Unicode);
+            }
+            // A failed restart must leave the style and its undo in place.
+            new Installation(root).Commit(Mode.Automatic,"",false,null,false,true);
+            string styled=read();
+            bool failed=false;
+            try{new Installation(root).Commit(Mode.Automatic,"",false,delegate{throw new IOException("test");},false,false,true);}
+            catch(IOException){failed=true;}
+            Check(failed && read()==styled && new Installation(root).CanRestore,"failed restore rolls back");
+            string prefs=new Installation(root).Prefs, text=File.ReadAllText(prefs);
+            File.WriteAllText(prefs,System.Text.RegularExpressions.Regex.Replace(text,"StyleBackup=.*",@"StyleBackup=..\..\elsewhere"));
+            Check(!new Installation(root).CanRestore,"unexpected backup name ignored");
+            bool refused=false;
+            try{new Installation(root).Commit(Mode.Automatic,"",false,null,false,false,true);}
+            catch(InvalidOperationException){refused=true;}
+            Check(refused && read()==styled,"missing backup refused");
+            File.WriteAllText(prefs,text);
+            new Installation(root).Commit(Mode.Automatic,"",false,null,false,false,true);
+        }
         [STAThread] public static void Main(string[] args){
             var p=Auto(Profile);
             Check(p.Effective==Mode.Automatic && p.Group=="Frames","renamed group");
@@ -85,6 +153,7 @@ namespace BaseFps {
                   new Ini(external.Profile).Get("Source Framerate","ShowInOSD")=="1","external OSD");
             Check(Layout.Style("<A=2,3>:50,51;<A>:B5E",true,false)=="<A=2,3>:50,51,B5E","complex tag");
             Check(Layout.Style("<C1>:150,51;X:05",true,false)=="<C1>:150,51;X:05","exact ID");
+            TestPreset();
             string root=Path.Combine("out","test-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(root,"Profiles"));
             Directory.CreateDirectory(Path.Combine(root,"Plugins","Monitoring"));
@@ -119,6 +188,7 @@ namespace BaseFps {
             Check(new Installation(root).Selected==Mode.Standalone,"standalone remembered");
             setup.Commit(Mode.Custom,"Games",true,null);
             Check(new Installation(root).CurrentGroup=="Games","custom remembered");
+            TestRestore(root,file);
             byte[] originalPlugin=File.ReadAllBytes(setup.Plugin);
             File.WriteAllText(setup.Plugin,"unrelated plugin");
             bool rejected=false;
@@ -128,11 +198,28 @@ namespace BaseFps {
             File.WriteAllBytes(setup.Plugin,originalPlugin);
             if(args.Contains("--local")){
                 var installed=new Installation(Installation.FindRoot());
+                // The style was made on this PC, so applying it here must not change the look.
+                var mine=new Ini(new Document(File.ReadAllBytes(installed.Profile)).Text);
+                var styled=new Ini(installed.Preview(Mode.Automatic,"",false,true).Profile);
+                foreach(string section in mine.Sections().Where(s=>s=="OSDLayout1"||s.StartsWith("Source ")))
+                    foreach(string key in new[]{"ShowInOSD","Group","OSDItemType","FormatHeader","GroupColorTag","ValueColorTag","UnitsColorTag",
+                        "ValueAlignmentTag","GraphColorTag","ValueSizeTag","GroupNameSeparator","GroupDataSeparator","GraphWidth"})
+                        if(mine.Get(section,key)!=styled.Get(section,key))
+                            Console.WriteLine("Style differs: [{0}] {1} {2} -> {3}",section,key,mine.Get(section,key),styled.Get(section,key));
                 var deps=new Requirements(installed.Root,Requirements.ServerRoot());
                 Check(deps.Problem==null,"validate dependencies");
                 Check(new Requirements(installed.Root,root).Problem.Contains("RTSS"),"missing RTSS");
                 Console.WriteLine("RTSS running {0}, Base FPS sensor registered {1}",Requirements.ServerRunning(),
                     Requirements.Ready(installed.Preview(Mode.Automatic,"Base",false)));
+                // Style and restore a disposable copy of this PC's real profile.
+                File.Copy(installed.Profile,file,true);
+                var copy=new Installation(root);
+                copy.Commit(Mode.Automatic,"",false,null);
+                string own=new Document(File.ReadAllBytes(file)).Text;
+                new Installation(root).Commit(Mode.Automatic,"",false,null,false,true);
+                new Installation(root).Commit(Mode.Automatic,"",false,null,false,false,true);
+                Check(new Document(File.ReadAllBytes(file)).Text==own,"own profile restored exactly");
+                File.WriteAllText(file,Profile,Encoding.Unicode);
                 // Exercise upgrading a disposable copy, never the real installation.
                 var testInstall=new Installation(root);
                 File.Copy(installed.Plugin,testInstall.Plugin,true);
@@ -165,6 +252,20 @@ namespace BaseFps {
                         img.Save("out/FirstRun.png");
                     }
                     firstForm.Close();
+                }
+                new Installation(root).Commit(Mode.Automatic,"",false,null,false,true);
+                using(var form=new Setup(new Installation(root))){
+                    form.ShowInTaskbar=false;
+                    form.StartPosition=FormStartPosition.Manual;
+                    form.Location=new Point(-30000,-30000);
+                    form.Show();
+                    form.Controls.OfType<CheckBox>().First(b=>b.Text.Contains("style")).Checked=true;
+                    Application.DoEvents();
+                    using(var img=new Bitmap(form.Width,form.Height)){
+                        form.DrawToBitmap(img,new Rectangle(Point.Empty,form.Size));
+                        img.Save("out/Style.png");
+                    }
+                    form.Close();
                 }
                 foreach(Mode mode in Enum.GetValues(typeof(Mode))){
                     setup.Commit(mode,"Games",false,null);

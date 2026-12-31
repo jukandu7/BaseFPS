@@ -71,6 +71,15 @@ namespace BaseFps {
                 lines.Insert(end,key+"="+value);
             }
         }
+        // Drops the section header too when nothing else is left in it.
+        internal void Remove(string section,string key) {
+            int end;
+            int pos=Find(section,key,out end);
+            if(pos<0) return;
+            lines.RemoveAt(pos);
+            int head=lines.FindIndex(l=>{var m=Header.Match(l);return m.Success && Eq(m.Groups[1].Value.Trim(),section);});
+            if(head==lines.Count-1 || Header.IsMatch(lines[head+1])) lines.RemoveAt(head);
+        }
         public override string ToString() {
             return string.Join(newline,lines)+(trailing ? newline : "");
         }
@@ -122,12 +131,13 @@ namespace BaseFps {
             return string.Join(";",result);
         }
 
-        internal static Plan Make(string original,string defaults,Mode mode,string custom,bool manualOSD,bool startAtLogin=false) {
+        internal static Plan Make(string original,string defaults,Mode mode,string custom,bool manualOSD,bool startAtLogin=false,bool preset=false) {
             var cfg=new Ini(original);
             var def=new Ini(defaults);
             var list=cfg.Get("Settings","Sources").Split(',').Where(s=>s.Trim().Length>0).ToList();
             if(list.Count==0 && original.Length>0 && !cfg.Sections().Any(s=>Ini.Eq(s,"Settings")))
                 throw new InvalidOperationException("Afterburner could not read the monitoring profile. Check its format before retrying.");
+            if(preset) return Make(Preset.Apply(original),defaults,Mode.Automatic,custom,manualOSD,startAtLogin);
             int oldIndex=list.FindIndex(s=>IsSource(s,"Base FPS"));
             list.RemoveAll(s=>IsSource(s,"Base FPS"));
             int index=list.FindIndex(s=>IsSource(s,"Framerate"));

@@ -31,6 +31,7 @@ namespace BaseFps {
         internal const string MarkerBuild="EEE0E27A07119AE431952F0D00EE1E8953303CF8F6BFFB4D7D1B79C672584E89";
         internal const string Release100="C8457F7B461D6B8B7C63AEAFDFB54A4CE88F8D8F758B8126250B829C908617B5";
         internal const string ClockBuild="8B65FB8B7710DC59657926AE15342534C9DB8015DF035489A0A6B3E1BB282F48";
+        internal const string Release120="2F0683B89E912EB3FF8A0C4701981FD15CB02CDFE8CFAC77958E1D687835C006";
         internal readonly string Root,Profile,Plugin,Prefs,Defaults,Executable;
         internal readonly byte[] Payload;
         internal readonly Mode Selected;
@@ -39,6 +40,14 @@ namespace BaseFps {
         internal readonly bool StartsWithWindows;
         internal bool Confirmed;
         internal string Backup="";
+        readonly string styleBackup; // Folder with the overlay from before the style.
+        string Backups {get {return Path.Combine(Root,"Profiles","BaseFPS Backups");}}
+        internal bool CanRestore {get {return SavedOverlay(styleBackup)!=null;}}
+        string SavedOverlay(string name) {
+            if(name==null || !System.Text.RegularExpressions.Regex.IsMatch(name,@"\A\d{8}-\d{6}-[0-9a-f]{6}\z")) return null;
+            string path=Path.Combine(Backups,name,"MSIAfterburner.cfg");
+            return File.Exists(path)?path:null;
+        }
         internal bool NeedsRestart {get {return Process.GetProcessesByName("MSIAfterburner").Length>0;}}
         internal bool Installed {get {return File.Exists(Plugin);}}
         static byte[] Embedded() {
@@ -73,6 +82,7 @@ namespace BaseFps {
             Selected=chosen;
             CurrentGroup=options.Get("Display","CustomGroup","Base");
             CurrentOSD=options.Get("Display","CustomOSD","0")=="1";
+            styleBackup=options.Get("Display","StyleBackup");
             if(chosen==Mode.Custom){
                 CurrentGroup=cfg.Get("Source Base FPS","Group",CurrentGroup);
                 CurrentOSD=cfg.Get("Source Base FPS","ShowInOSD","0")=="1";
@@ -81,9 +91,9 @@ namespace BaseFps {
         string ProfileText() {
             return File.Exists(Profile) ? new Document(File.ReadAllBytes(Profile)).Text : "";
         }
-        internal Plan Preview(Mode mode,string group,bool show) {
+        internal Plan Preview(Mode mode,string group,bool show,bool preset=false) {
             return Layout.Make(ProfileText(),
-                new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show);
+                new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show,false,preset);
         }
         [DllImport("user32.dll", CharSet=CharSet.Unicode)]
         static extern IntPtr FindWindow(string cls,string title);
@@ -134,7 +144,7 @@ namespace BaseFps {
                 if(!File.ReadAllBytes(path).SequenceEqual(bytes)) throw new IOException("Could not verify "+path);
             } finally {if(File.Exists(tmp)) File.Delete(tmp);}
         }
-        internal Plan Apply(Mode mode,string group,bool show,bool startAtLogin=false) {
+        internal Plan Apply(Mode mode,string group,bool show,bool startAtLogin=false,bool preset=false,bool restore=false) {
             if(!Ini.Eq(Root,FindRoot()))
                 throw new InvalidOperationException("Could not verify the registered MSI Afterburner installation.");
             var requirements=new Requirements(Root,Requirements.ServerRoot());
@@ -157,7 +167,7 @@ namespace BaseFps {
                 Plan result=Commit(mode,group,show,delegate {
                     requirements.EnsureServer();
                     StartHost();
-                },startAtLogin);
+                },startAtLogin,preset,restore);
                 closed=false;
                 Confirmed=Requirements.WaitForOverlay(result);
                 return result;
@@ -165,30 +175,53 @@ namespace BaseFps {
                 if(closed && !NeedsRestart) StartHost();
             }
         }
-        internal Plan Commit(Mode mode,string group,bool show,Action afterWrite,bool startAtLogin=false) {
-            string backups=Path.Combine(Root,"Profiles","BaseFPS Backups");
+        internal Plan Commit(Mode mode,string group,bool show,Action afterWrite,bool startAtLogin=false,bool preset=false,bool restore=false) {
+            if(preset) mode=Mode.Automatic;
+            string backups=Backups;
             var paths=new[]{Plugin,Prefs,Profile};
             foreach(string path in new[]{Root,Path.Combine(Root,"Plugins"),Path.GetDirectoryName(Plugin),
                     Path.GetDirectoryName(Profile),backups}.Concat(paths)) RejectLink(path);
             var before=paths.Select(p=>File.Exists(p)?File.ReadAllBytes(p):null).ToArray();
             if(before[0]!=null && !before[0].SequenceEqual(Payload) &&
-                !new[]{Previous,InlineBuild,MarkerBuild,Release100,ClockBuild}.Contains(Digest(before[0])))
+                !new[]{Previous,InlineBuild,MarkerBuild,Release100,ClockBuild,Release120}.Contains(Digest(before[0])))
                 throw new InvalidOperationException("An unrecognized BaseFPS.dll already exists. Back it up and move it out of the plugin folder first.");
             if(before[1]!=null && !Encoding.UTF8.GetString(before[1]).StartsWith("; BaseFPS display settings"))
                 throw new InvalidOperationException("An unrelated BaseFPS.cfg exists. Setup left it untouched.");
             if(group.IndexOfAny(new[]{'\n','\r','\0'})>=0 || group.Length>255)
                 throw new ArgumentException("Invalid custom group.");
             var doc=new Document(before[2] ?? new byte[0]);
-            var plan=Layout.Make(doc.Text,new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show,startAtLogin);
+            string source=doc.Text, keep=CanRestore?styleBackup:"";
+            string folder=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6);
+            if(restore) {
+                string saved=SavedOverlay(styleBackup);
+                if(saved==null) throw new InvalidOperationException("The previous overlay is no longer in the backup folder.");
+                RejectLink(Path.GetDirectoryName(saved));
+                RejectLink(saved);
+                source=Preset.Restore(doc.Text,new Document(File.ReadAllBytes(saved)).Text);
+                // Put Base FPS back where it was. Before the first install that is nowhere, so use the default.
+                string savedPrefs=Path.Combine(Path.GetDirectoryName(saved),"BaseFPS.cfg");
+                var options=new Ini(File.Exists(savedPrefs)?File.ReadAllText(savedPrefs,Encoding.UTF8):"");
+                if(!Enum.TryParse(options.Get("Display","Mode"),out mode) || !Enum.IsDefined(typeof(Mode),mode)) mode=Mode.Automatic;
+                group=options.Get("Display","CustomGroup","Base");
+                show=options.Get("Display","CustomOSD","0")=="1";
+                if(mode==Mode.Custom) {
+                    var overlay=new Ini(source);
+                    group=overlay.Get("Source Base FPS","Group",group);
+                    show=overlay.Get("Source Base FPS","ShowInOSD","0")=="1";
+                }
+                keep="";
+            } else if(preset && keep=="" && before[2]!=null) keep=folder;
+            var plan=Layout.Make(source,new Document(File.ReadAllBytes(Defaults)).Text,mode,group,show,startAtLogin,preset);
             string prefs="; BaseFPS display settings\r\n[Display]\r\nMode="+mode+
-                "\r\nEffective="+plan.Effective+"\r\nCustomGroup="+group.Trim()+"\r\nCustomOSD="+(show?"1":"0")+"\r\n";
+                "\r\nEffective="+plan.Effective+"\r\nCustomGroup="+group.Trim()+"\r\nCustomOSD="+(show?"1":"0")+"\r\n"+
+                (keep==""?"":"StyleBackup="+keep+"\r\n");
             var next=new[]{Payload,Encoding.UTF8.GetBytes(prefs),doc.Encode(plan.Profile)};
             if(Enumerable.Range(0,3).All(i=>before[i]!=null && before[i].SequenceEqual(next[i])))
             {
                 if(afterWrite!=null)afterWrite();
                 return plan;
             }
-            Backup=Path.Combine(backups,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
+            Backup=Path.Combine(backups,folder);
             Directory.CreateDirectory(Backup);
             for(int i=0;i<3;i++)
                 if(before[i]!=null)File.WriteAllBytes(Path.Combine(Backup,Path.GetFileName(paths[i])),before[i]);

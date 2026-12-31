@@ -30,20 +30,25 @@ namespace BaseFps {
                !File.Exists(Path.Combine(root,"MSIAfterburner.cfg")) ||
                !Directory.Exists(Path.Combine(root,"Plugins","Monitoring"))) {
                 NeedsInstall=true;
-                Problem="Install MSI Afterburner and include RivaTuner Statistics Server (RTSS), then run BaseFPS setup again.";
+                Problem="MSI Afterburner is not installed, or its installation is incomplete.\n\nBaseFPS needs MSI Afterburner and RivaTuner Statistics Server (RTSS). Both are free and come in the same installer. Keep RTSS selected when it asks.";
             } else if(!Verified(Server,"RTSS")) {
                 NeedsInstall=true;
-                Problem="RivaTuner Statistics Server (RTSS) is missing or could not be verified. Run the MSI Afterburner installer and select RTSS.";
+                Problem="RivaTuner Statistics Server (RTSS) is missing or could not be verified.\n\nIt comes with the MSI Afterburner installer. Run that installer again and keep RTSS selected.";
             } else {
                 string path=Path.Combine(serverRoot,"Profiles","Global");
                 if(File.Exists(path)) {
                     var global=new Ini(new Document(File.ReadAllBytes(path)).Text);
                     if(global.Get("OSD","EnableOSD")=="0")
-                        Problem="Turn on Show On-Screen Display in RTSS, then reopen setup. Your RTSS preferences have been preserved.";
+                        Problem="Turn on Show On-Screen Display in RTSS, then click Retry. Your RTSS preferences have been preserved.";
                     else if(global.Get("Hooking","EnableHooking")=="0")
-                        Problem="Application detection is disabled in RTSS. Enable detection in RTSS, then reopen setup.";
+                        Problem="Application detection is disabled in RTSS. Enable detection in RTSS, then click Retry.";
                 }
             }
+        }
+        // The page opens in the user's normal browser, not as administrator.
+        internal static void OpenDownload() {
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.Windows),"explorer.exe"),"\""+Download+"\"") {UseShellExecute=false}).Dispose();
         }
         internal void Check() {
             if(Problem!=null) throw new InvalidOperationException(Problem);

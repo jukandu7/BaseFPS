@@ -10,7 +10,7 @@ BaseFPS uses the same detection rules for every game. It counts real frames from
 
 **Already have MSI Afterburner and RivaTuner Statistics Server (RTSS)?** Run **BaseFPS-Setup.exe**, approve the Windows administrator prompt and click **Install BaseFPS**. Both programs can be closed. If you chose the ZIP, extract it first.
 
-**Missing either program?** Install [MSI Afterburner from MSI](https://www.msi.com/Landing/afterburner/graphics-cards) and include RTSS, then run BaseFPS setup. Setup checks for both programs and offers to open the official download page. It does not install third-party software automatically.
+**Missing either program?** Run BaseFPS setup anyway. It tells you what is missing and offers to open the [official MSI Afterburner page](https://www.msi.com/Landing/afterburner/graphics-cards). Install Afterburner with RTSS selected, then click **Retry** in BaseFPS setup to continue. It does not install third-party software automatically.
 
 Setup initializes the monitoring profile if needed, backs up existing settings and enables the FPS text for automatic inline placement. It starts RTSS if needed, opens or restarts Afterburner and checks that the sensor is registered. You can close setup after installation. The plugin runs inside Afterburner, with no separate BaseFPS app running in the background.
 
@@ -28,7 +28,15 @@ Run setup again, choose **Placement** and click **Apply settings**.
 | Standalone | A separate row such as **Base 40 FPS**. The total stays in place. |
 | Custom | Choose a group and check **Show in Afterburner OSD**, or leave it unchecked to use the sensor in your own overlay. In RTSS OverlayEditor, add **Base FPS** from MSI Afterburner as a data source and place it in your layout. |
 
+**Using your own layout?** Automatic inline adapts to it. It finds your existing FPS row, puts Base FPS next to it and copies that row's color and size rules. Your other sensors, order and colors are left alone.
+
 After changing the Framerate group or switching layouts, run setup again and reapply Automatic inline. Placement is configured when you apply settings. Setup does not edit RTSS overlay files. The preview uses sample values and fonts.
+
+### Optional overlay style
+
+Check **Use the BaseFPS creator's overlay style** to replace your overlay's look in one step. It is off by default. It shows GPU, VRAM, CPU, RAM, FPS, Base FPS, a frametime graph, average FPS and 1% low, with green and orange labels. Sensors your PC does not provide are skipped, and other sensors are hidden from the overlay but still monitored. On a PC with several GPUs it uses the one already on your overlay, or otherwise the one with the most sensors. Text size, font and position stay as set in RTSS. Your previous settings are backed up first.
+
+**To undo it**, run setup again and click **Restore previous overlay**. This brings back the colors, order, visible stats and Base FPS placement you had before the style was first applied. Settings you changed since, such as hotkeys or startup, are kept. The button appears only after the style has been applied and needs the backup folder to still be there.
 
 ## Frame generation support
 

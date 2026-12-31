@@ -60,7 +60,8 @@ Check **Use the BaseFPS creator's overlay style** to replace your overlay's look
 | Marvel Rivals, frame generation off, Reflex on | Verified live on 2026-12-31. 227 to 235 counted against 236 to 239 total, and Base FPS stays hidden |
 | Other games with frame generation off | Simulated only |
 | Marvel Rivals, XeSS frame generation | Reported working by the user on the same PC. Readings were not captured. |
-| DLSS FG and MFG | Simulated only at 2x to 6x with the timestamp count |
+| 007 First Light, DLSS frame generation, RTX 5070 Ti | Measured live on 2026-12-31. 53 base against 158 total, about 3x. |
+| DLSS frame generation in other games and at other multipliers | Simulated only at 2x to 6x with the timestamp count |
 | AMD and Intel GPUs | Not tested. Reflex timestamps are unavailable, so these depend on the marker methods. |
 | NVIDIA Smooth Motion | Not tested. Works only if RTSS counts the generated frames in the total and the game provides Reflex data. |
 | AMD Fluid Motion Frames (AFMF) | Not supported. The driver adds frames after the point RTSS counts, so the total already is the base rate and nothing is shown. |

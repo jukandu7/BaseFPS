@@ -68,6 +68,32 @@ static void testWireFormat() {
     puts("Both event versions, PID, provider, unknown, repeated and malformed events passed");
 }
 
+static void testAppEvents() {
+    EVENT_RECORD event{};
+    DWORD payload = 77, frame = 0;
+    event.UserData = &payload;
+    event.UserDataLength = 4;
+    auto& header = event.EventHeader;
+    header.ProviderId = provider;
+    header.ProcessId = 23;
+    for (USHORT id = 1; id < 70; ++id) {
+        header.EventDescriptor.Id = id;
+        const AppEvent expected = id==52 ? AppEvent::simulation : id==56 ? AppEvent::present : AppEvent::none;
+        frame = 0;
+        assert(decodeApp(event,23,provider,frame)==expected);
+        assert(frame==(expected==AppEvent::none ? 0u : 77u));
+        assert(decodeApp(event,24,provider,frame)==AppEvent::none);
+        assert(id==1 || decode(event,23,provider)==Kind::ignored);
+    }
+    header.EventDescriptor.Id = 52;
+    event.UserDataLength = 3;
+    assert(decodeApp(event,23,provider,frame)==AppEvent::none);
+    event.UserDataLength = 4;
+    header.ProviderId.Data1++;
+    assert(decodeApp(event,23,provider,frame)==AppEvent::none);
+    puts("XeLL application events, PID, provider and malformed events passed");
+}
+
 static void testMeter(Kind kind) {
     for (unsigned n : {2u,3u,4u,6u}) {
         Window w;
@@ -161,12 +187,33 @@ static int live() {
         session.stop();
         if (session.select(pid,88)!=88 || EventProviderEnabled(writer,4,1)) result=3;
     }
+    if (!result) {
+        Session session;
+        ULONG error = session.update(pid,testId,name);
+        EVENT_DESCRIPTOR desc{52,0,0,4,0,52,0x20};
+        DWORD frame = 0;
+        EVENT_DATA_DESCRIPTOR payload{};
+        EventDataDescCreate(&payload,&frame,sizeof frame);
+        const Time start = now();
+        Time last = start;
+        while (!error && now()-start<2000000) {
+            ++frame;
+            last = now();
+            EventWrite(writer,&desc,1,&payload);
+            error = session.update(pid,testId,name);
+            Sleep(10);
+        }
+        const double expected = (frame-1)*1000000.0/(last-start), value = session.gameFps(pid);
+        printf("Live XeLL expected %.1f measured %.1f, error %lu\n",expected,value,error);
+        if (error || std::abs(expected-value)>expected*0.15+1) result = 4;
+    }
     EventUnregister(writer);
     return result;
 }
 int main(int argc,char** argv) {
     testPcl();
     testWireFormat();
+    testAppEvents();
     testMeter(Kind::xefg);
     testMeter(Kind::fsr);
     return argc==2 && !strcmp(argv[1],"--live") ? live() : 0;

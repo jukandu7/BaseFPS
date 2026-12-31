@@ -2,7 +2,7 @@
 
 See the estimated rate of frames rendered by the game alongside the total frame rate reported by RTSS. For example, **FPS 120 FPS 40 BASE** means 120 displayed frames per second and about 40 rendered by the game.
 
-BaseFPS uses the same detection rules for every game. It checks for AMD FSR and Intel XeSS frame markers, NVIDIA frame IDs and RTSS Reflex timings. You do not need to add a game profile or choose a multiplier.
+BaseFPS uses the same detection rules for every game. It counts real frames from AMD FSR and Intel XeSS frame markers, NVIDIA frame IDs, RTSS per-frame Reflex timestamps and game present markers, and falls back to an estimate from GPU timings. You do not need to add a game profile or choose a multiplier.
 
 [**Download BaseFPS Setup for Windows**](https://github.com/jukandu7/BaseFPS/raw/refs/heads/main/downloads/BaseFPS-Setup.exe) · [ZIP with guide](https://github.com/jukandu7/BaseFPS/raw/refs/heads/main/downloads/BaseFPS-Windows.zip)
 
@@ -37,13 +37,39 @@ After changing the Framerate group or switching layouts, run setup again and rea
 | AMD FSR Frame Generation | Counts original frame markers when it sees FSR generated frames. | An integration that emits PresentMon frame types. AMD documents [frame type reporting](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/main/Kits/FidelityFX/docs/techniques/frame-interpolation-swap-chain.md#frame-type-reporting) for the FSR 4.0.0 swapchain on DirectX 12. Older versions and Vulkan may lack these markers. |
 | Intel XeSS Frame Generation (XeFG) | Counts original frame markers when it sees XeFG generated frames. | The game must emit application-level [PresentMon frame types](https://github.com/GameTechDev/PresentMon/blob/main/PresentData/ETW/Intel_PresentMon.h). Driver-only flip events are unsupported. |
 | NVIDIA frame IDs | Measures the rate of distinct frame IDs when several consecutive groups of presentations share IDs and total FPS is substantially higher. | The game or runtime must provide [PCL out-of-band present markers](https://github.com/GameTechDev/PresentMon/blob/main/PresentData/ETW/Nvidia_PCL.h) with consistent IDs. This can work even when RTSS reports no Reflex timings. |
-| Other games with Reflex timings | Estimates rendered FPS from recent GPU frame times and looks for a sustained gap from total FPS. | RTSS must receive fresh Reflex timing data. BaseFPS does not check the in-game Reflex switch. |
+| Any frame generator in a game with Reflex data | **Measured.** Counts how often the simulation-start timestamp in the RTSS Reflex report changes. Generated frames run no simulation, so it changes once per real frame. | RTSS must receive fresh Reflex reports, which needs an NVIDIA GPU. No administrator rights needed. |
+| Any frame generator in a game that emits PCL present markers | **Measured.** Counts the distinct frame IDs the game marks as presented. | The game must emit ordinary PCL present markers, for example through NVIDIA Streamline. Intended for AMD and Intel GPUs too, but not yet verified on any GPU. |
+| Any frame generator in a game using Intel XeLL | **Measured.** Counts the per-frame simulation or present events XeLL reports through the Intel-PresentMon provider. | XeLL must be active and Afterburner must run as administrator. Not tied to one GPU brand by design. |
+| Last resort | **Estimated** from recent GPU frame times. | Used only when nothing above counted frames. Unreliable when the CPU or frame generator affects GPU timings. |
+
+### What has been verified
+
+| Case | Status |
+| --- | --- |
+| Marvel Rivals, FSR frame generation, RTX 5070 Ti | Verified live on 2026-12-31. 128 to 158 base against 255 to 317 total, a steady 2.0x. The FSR library in the game (1.0.1.41314) has no frame type reporting, so the marker method cannot work there. |
+| Marvel Rivals, FSR frame generation, Reflex Off, On and On + Boost | Reported working by the user on the same PC |
+| Marvel Rivals, FSR frame generation, Intel XeLL | Reported working by the user on the same PC after XeLL events were added |
+| Any game with frame generation off | Simulated only |
+| DLSS FG and MFG, XeSS FG with the timestamp count | Simulated only at 2x to 6x |
+| AMD and Intel GPUs | Not tested. Reflex timestamps are unavailable, so these depend on the marker methods. |
+| NVIDIA Smooth Motion | Not tested. Works only if RTSS counts the generated frames in the total and the game provides Reflex data. |
+| AMD Fluid Motion Frames (AFMF) | Not supported. The driver adds frames after the point RTSS counts, so the total already is the base rate and nothing is shown. |
+
+FSR frame generation without frame markers, Reflex reports or PCL markers leaves no usable signal, and BaseFPS stays blank.
+
+### Multiplier and quality sensors
+
+Two extra sensors are listed in Afterburner's Monitoring tab and are off by default. **Frame gen multiplier** is total divided by base FPS, calculated from the live readings. **Base FPS quality** is 2 when the value is a count of real frames and 1 when it is an estimate. All three are blank when frame generation is off.
+
+### Why PresentMon's Presented and Displayed values can match
+
+Frame generators such as FSR present their generated frames through the application's own swapchain. PresentMon then counts those frames as both presented and displayed, so neither value is the base rate.
 
 **Do I need Reflex?** The AMD and Intel marker paths work without it. The Reflex setting alone cannot guarantee timing data. Upscaling and frame generation are separate settings. Selecting FSR or XeSS for upscaling does not say which technology generates frames. Driver-level AMD Fluid Motion Frames (AFMF) is outside the current marker support.
 
-BaseFPS uses the foreground process reported by RTSS. It subscribes to Intel-PresentMon and NVIDIA PCL through Event Tracing for Windows (ETW), filters by process ID and measures frame intervals over roughly one second. Explicit frame types take priority, followed by repeated frame IDs and the Reflex estimate. A pause, process change or stale data clears the corresponding reading. The plugin does not assume a multiplier, install a service, launch PresentMon, read game logs or save trace files.
+BaseFPS uses the foreground process reported by RTSS. It subscribes to Intel-PresentMon and NVIDIA PCL through Event Tracing for Windows (ETW), filters by process ID and measures frame intervals over roughly one second. Explicit frame types take priority, followed by repeated frame IDs, the Reflex timestamp count, game present markers and the GPU timing estimate. If a count shows no gap from the total, frame generation is treated as off and the estimate is ignored. While timestamps are arriving, the plugin checks RTSS shared memory about once per millisecond and leaves out intervals where a late check could have hidden a frame. A pause, process change or stale data clears the corresponding reading. The plugin does not assume a multiplier, install a service, launch PresentMon, read game logs or save trace files.
 
-**Permissions.** Afterburner needs permission to start a [real-time ETW session](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew). An elevated Afterburner process normally has this permission. Without access, BaseFPS continues with the Reflex estimate. Setup does not change account permissions.
+**Permissions.** Afterburner needs permission to start a [real-time ETW session](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew). An elevated Afterburner process normally has this permission. Without access, BaseFPS continues with the Reflex timestamp count and estimate. Setup does not change account permissions.
 
 Allow a few seconds of steady gameplay. Compatibility depends on which frame data the game, graphics driver and RTSS provide. A working total FPS counter alone cannot identify the original frames. BaseFPS stays blank if it cannot distinguish them. Timing estimates can miss frame generation or misidentify a timing gap.
 
@@ -67,3 +93,5 @@ Run `build.cmd` to compile the 32-bit plugin and setup tool and run the syntheti
 The tests replay identical timing data under different application names, foreground processes and RTSS graphics API flags. They check that the same input gives the same result and that switching processes clears old samples. These are simulated inputs. Actual games can expose different data, and native FSR and XeFG marker support still needs in-game validation.
 
 For an optional Windows tracing test, run `out\MarkerTests.exe --live` in an elevated prompt. It sends synthetic XeFG and FSR frames with a separate test provider, compares the measured FPS against the emission rate, and checks that the value clears when generation stops. This test does not require a game.
+
+To check a running game, run `out\LiveTests.exe 15`. It prints the total, counted and estimated rates twice a second without installing anything.

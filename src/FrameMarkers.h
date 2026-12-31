@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cfloat>
 #include <cstring>
+#include <initializer_list>
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "tdh.lib")
 
@@ -31,6 +32,20 @@ inline Kind decode(const EVENT_RECORD& e, DWORD pid, const GUID& source) {
     const auto type = static_cast<Kind>(static_cast<const BYTE*>(e.UserData)[4]);
     return type == Kind::original || type == Kind::xefg || type == Kind::fsr
         ? type : Kind::ignored;
+}
+
+// Per-frame events a game reports through Intel XeLL, on any GPU. Only the two
+// start events are used: AppSimulationStart and AppPresentStart.
+constexpr ULONGLONG frameTypesKeyword = 0x1, applicationKeyword = 0x20;
+enum class AppEvent { none, simulation, present };
+inline AppEvent decodeApp(const EVENT_RECORD& e, DWORD pid, const GUID& source, DWORD& frame) {
+    const auto& h = e.EventHeader;
+    const auto& d = h.EventDescriptor;
+    if (!pid || h.ProcessId != pid || !IsEqualGUID(h.ProviderId, source) ||
+        d.Version != 0 || (d.Id != 52 && d.Id != 56) || !e.UserData ||
+        e.UserDataLength != sizeof(frame)) return AppEvent::none;
+    memcpy(&frame, e.UserData, sizeof(frame));
+    return d.Id == 52 ? AppEvent::simulation : AppEvent::present;
 }
 
 inline Time micros(Time ticks) {
@@ -135,13 +150,14 @@ struct PclDecoder {
         }
         return false;
     }
-    bool decodeStart(EVENT_RECORD& e, DWORD pid, ULONGLONG& id) {
+    bool decodeStart(EVENT_RECORD& e, DWORD pid, ULONGLONG& id, DWORD& marker) {
         if (!pid || e.EventHeader.ProcessId!=pid ||
             !IsEqualGUID(e.EventHeader.ProviderId,pclProvider) || !matches(e)) return false;
         const auto* data = static_cast<const BYTE*>(e.UserData);
-        DWORD marker = 0;
         memcpy(&marker,data+(markerFirst ? 0 : 8),sizeof(marker));
-        if (marker!=11) return false; // OutOfBandPresentStart only. End would double-count.
+        // PresentStart comes from the game, OutOfBandPresentStart from the frame
+        // generator. The matching End markers would double-count.
+        if (marker!=4 && marker!=11) return false;
         memcpy(&id,data+(markerFirst ? 4 : 0),sizeof(id));
         return true;
     }
@@ -185,6 +201,23 @@ struct PclWindow {
     }
 };
 
+// The game marks each frame it presents, whichever GPU or frame generator is
+// used. Repeated IDs are one frame.
+struct GameWindow {
+    Window distinct;
+    ULONGLONG previous = 0;
+    void add(Time t, ULONGLONG id) {
+        if (distinct.last && id==previous) return;
+        distinct.add(t,Kind::original);
+        previous = id;
+    }
+    double fps(Time t) const {
+        if (distinct.count<5 || t<distinct.last || t-distinct.last>450000) return 0;
+        const Time elapsed=distinct.last-distinct.originals[distinct.head];
+        return elapsed<500000 ? 0 : (distinct.count-1)*1000000.0/elapsed;
+    }
+};
+
 // One real-time trace owned by the monitoring worker. Neither the callback
 // nor the host polling thread holds this lock during ETW control operations.
 class Session {
@@ -199,7 +232,7 @@ class Session {
             p.LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
             p.BufferSize = 8;
             p.MinimumBuffers = 3;
-            p.MaximumBuffers = 8;
+            p.MaximumBuffers = 32; // XeLL writes about ten events per frame.
             p.FlushTimer = 1;
         }
     };
@@ -207,6 +240,7 @@ class Session {
     Window window{};
     PclDecoder decoder{};
     PclWindow pcl{};
+    GameWindow game{}, simulated{}, presented{};
     DWORD target = 0;
     GUID source{};
     TRACEHANDLE controller = 0, consumer = INVALID_PROCESSTRACE_HANDLE;
@@ -218,15 +252,27 @@ class Session {
         auto& self = *static_cast<Session*>(e->UserContext);
         if (IsEqualGUID(e->EventHeader.ProviderId,pclProvider)) {
             ULONGLONG id = 0;
-            if (e->EventHeader.TimeStamp.QuadPart<=0 || !self.decoder.decodeStart(*e,self.target,id)) return;
+            DWORD marker = 0;
+            if (e->EventHeader.TimeStamp.QuadPart<=0 || !self.decoder.decodeStart(*e,self.target,id,marker)) return;
             const auto t = micros(e->EventHeader.TimeStamp.QuadPart);
             AcquireSRWLockExclusive(&self.lock);
-            self.pcl.add(t,id);
+            if (marker==4) self.game.add(t,id);
+            else self.pcl.add(t,id);
+            ReleaseSRWLockExclusive(&self.lock);
+            return;
+        }
+        if (e->EventHeader.TimeStamp.QuadPart <= 0) return;
+        DWORD frame = 0;
+        const auto app = decodeApp(*e,self.target,self.source,frame);
+        if (app != AppEvent::none) {
+            const auto t = micros(e->EventHeader.TimeStamp.QuadPart);
+            AcquireSRWLockExclusive(&self.lock);
+            (app == AppEvent::simulation ? self.simulated : self.presented).add(t,frame);
             ReleaseSRWLockExclusive(&self.lock);
             return;
         }
         const auto kind = decode(*e,self.target,self.source);
-        if (kind == Kind::ignored || e->EventHeader.TimeStamp.QuadPart <= 0) return;
+        if (kind == Kind::ignored) return;
         const Time t = micros(e->EventHeader.TimeStamp.QuadPart);
         AcquireSRWLockExclusive(&self.lock);
         self.window.add(t,kind);
@@ -265,7 +311,7 @@ class Session {
         options.EnableFilterDesc = &filter;
         options.FilterDescCount = 1;
         error = EnableTraceEx2(controller,&source,EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                               TRACE_LEVEL_INFORMATION,1,0,0,&options);
+                               TRACE_LEVEL_INFORMATION,frameTypesKeyword|applicationKeyword,0,0,&options);
         if (IsEqualGUID(source,provider)) {
             ULONG pclError=EnableTraceEx2(controller,&pclProvider,EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                                           TRACE_LEVEL_VERBOSE,0,0,0,&options);
@@ -295,6 +341,7 @@ public:
         target = 0;
         window = {};
         pcl = {};
+        game = simulated = presented = {};
         decoder = {};
         ReleaseSRWLockExclusive(&lock);
         lost = 0;
@@ -323,9 +370,11 @@ public:
             }
             ULONG totalLost = props.p.EventsLost + props.p.RealTimeBuffersLost;
             AcquireSRWLockExclusive(&lock);
-            if (totalLost != lost) { window = {}; pcl = {}; }
+            if (totalLost != lost) { window = {}; pcl = {}; game = simulated = presented = {}; }
             lost = totalLost;
-            const auto last = window.last > pcl.lastEvent ? window.last : pcl.lastEvent;
+            auto last = window.last > pcl.lastEvent ? window.last : pcl.lastEvent;
+            for (const auto* w : {&game,&simulated,&presented})
+                if (w->distinct.last > last) last = w->distinct.last;
             nextFlush = t + (last && last+1500000 > t ? 150000 : 500000);
             ReleaseSRWLockExclusive(&lock);
         }
@@ -336,6 +385,17 @@ public:
         const auto t = now();
         const FLOAT result = pid && pid == target ?
             window.select(t,pcl.select(t,total,fallback)) : fallback;
+        ReleaseSRWLockShared(&lock);
+        return result;
+    }
+    double gameFps(DWORD pid) {
+        AcquireSRWLockShared(&lock);
+        double result = 0;
+        if (pid && pid == target) {
+            const auto t = now();
+            for (const auto* w : {&simulated,&presented,&game})
+                if ((result = w->fps(t)) > 0) break;
+        }
         ReleaseSRWLockShared(&lock);
         return result;
     }

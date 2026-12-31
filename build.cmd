@@ -11,6 +11,9 @@ cl %FLAGS% tests\PluginTests.cpp /Fo:out\PluginTests.obj /Fe:out\PluginTests.exe
 out\PluginTests.exe || exit /b 1
 cl %FLAGS% tests\MarkerTests.cpp /Fo:out\MarkerTests.obj /Fe:out\MarkerTests.exe || exit /b 1
 out\MarkerTests.exe || exit /b 1
+cl %FLAGS% tests\ClockTests.cpp /Fo:out\ClockTests.obj /Fe:out\ClockTests.exe /link /IMPLIB:out\ClockTests.lib || exit /b 1
+out\ClockTests.exe || exit /b 1
+cl %FLAGS% tests\LiveTests.cpp /Fo:out\LiveTests.obj /Fe:out\LiveTests.exe /link /IMPLIB:out\LiveTests.lib || exit /b 1
 cl %FLAGS% /wd4191 tests\LoadTests.cpp /Fo:out\LoadTests.obj /Fe:out\LoadTests.exe || exit /b 1
 out\LoadTests.exe || exit /b 1
 set "CSFLAGS=/nologo /platform:x86 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:out\BaseFPS.dll,BaseFPS.dll"
